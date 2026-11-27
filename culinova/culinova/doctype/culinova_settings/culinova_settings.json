@@ -1,0 +1,45 @@
+{
+ "actions": [],
+ "creation": "2026-11-27 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "excluded_voucher_types"
+ ],
+ "fields": [
+  {
+   "description": "Journal Entries of these voucher types (and anything flagged Is Opening) are ignored by the Project Tagging Coverage report, because they are system-generated or legacy and cannot be tagged by users.",
+   "fieldname": "excluded_voucher_types",
+   "fieldtype": "Table",
+   "label": "Journal Voucher Types Excluded from Project Tagging Coverage",
+   "options": "Culinova Excluded Voucher Type"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-11-27 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Culinova",
+ "name": "Culinova Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Accounts Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
