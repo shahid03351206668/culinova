@@ -23,11 +23,19 @@ frappe.query_reports["Project Tagging Coverage"] = {
 			reqd: 1,
 		},
 		{
+			fieldname: "view",
+			label: __("View"),
+			fieldtype: "Select",
+			options: "Coverage Summary\nUntagged Worklist\nUntagged GL by Account",
+			default: "Coverage Summary",
+		},
+		{
 			fieldname: "group_by",
 			label: __("Group By"),
 			fieldtype: "Select",
 			options: "Document Type\nMonth",
 			default: "Document Type",
+			depends_on: "eval:doc.view=='Coverage Summary'",
 		},
 		{
 			fieldname: "include_drafts",
@@ -36,19 +44,20 @@ frappe.query_reports["Project Tagging Coverage"] = {
 			default: 0,
 		},
 		{
-			fieldname: "show_untagged",
-			label: __("Show Untagged Documents"),
-			fieldtype: "Check",
-			default: 0,
-		},
-		{
 			fieldname: "document_type",
 			label: __("Document Type"),
 			fieldtype: "Select",
 			options:
-				"\nPurchase Order\nSales Order\nPurchase Invoice\nSales Invoice\nPayment Entry\nJournal Entry\nGL Entry",
-			depends_on: "eval:doc.show_untagged",
-			mandatory_depends_on: "eval:doc.show_untagged",
+				"\nPurchase Order\nPurchase Receipt\nSales Order\nPurchase Invoice\nSales Invoice\nPayment Entry\nJournal Entry\nGL Entry",
+			depends_on: "eval:doc.view=='Untagged Worklist'",
+			mandatory_depends_on: "eval:doc.view=='Untagged Worklist'",
+		},
+		{
+			fieldname: "min_value",
+			label: __("Minimum Value"),
+			fieldtype: "Currency",
+			default: 0,
+			depends_on: "eval:doc.view=='Untagged Worklist'",
 		},
 	],
 };

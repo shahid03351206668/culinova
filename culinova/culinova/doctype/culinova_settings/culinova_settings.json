@@ -4,7 +4,9 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "excluded_voucher_types"
+  "excluded_voucher_types",
+  "overhead_section",
+  "overhead_accounts"
  ],
  "fields": [
   {
@@ -13,12 +15,24 @@
    "fieldtype": "Table",
    "label": "Journal Voucher Types Excluded from Project Tagging Coverage",
    "options": "Culinova Excluded Voucher Type"
+  },
+  {
+   "fieldname": "overhead_section",
+   "fieldtype": "Section Break",
+   "label": "Overhead Accounts"
+  },
+  {
+   "description": "Accounts or account groups that are company overhead and do not need a Project. A group includes all of its child accounts. They are left out of the coverage % and shown on a separate row.",
+   "fieldname": "overhead_accounts",
+   "fieldtype": "Table",
+   "label": "Overhead Accounts",
+   "options": "Culinova Overhead Account"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-27 00:00:00.000000",
+ "modified": "2026-11-28 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Culinova",
  "name": "Culinova Settings",
