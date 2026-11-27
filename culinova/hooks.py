@@ -242,3 +242,22 @@ app_license = "mit"
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
 
+
+
+# Culinova
+# --------
+# Each hook target is isolated: failures are logged, never raised into migrate or normal saves.
+
+after_migrate = ["culinova.setup.after_migrate.run"]
+
+doc_events = {
+	"Project": {
+		"validate": "culinova.utils.project_forecast.validate_project",
+	},
+}
+
+scheduler_events = {
+	"daily": [
+		"culinova.utils.alerts.run_daily_alerts",
+	],
+}

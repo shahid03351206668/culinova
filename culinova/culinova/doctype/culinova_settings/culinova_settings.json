@@ -6,7 +6,24 @@
  "field_order": [
   "excluded_voucher_types",
   "overhead_section",
-  "overhead_accounts"
+  "overhead_accounts",
+  "cash_section",
+  "minimum_cash_threshold",
+  "credit_facility_limit",
+  "forecast_horizon_weeks",
+  "include_pipeline_in_forecast",
+  "default_supplier_payment_days",
+  "default_customer_payment_days",
+  "overdue_receipt_delay_days",
+  "projects_section",
+  "subcontractor_supplier_group",
+  "minimum_margin_percent",
+  "stale_forecast_days",
+  "alerts_section",
+  "overdue_alert_days",
+  "alert_recipients",
+  "send_test_alerts",
+  "last_cash_alert_date"
  ],
  "fields": [
   {
@@ -27,12 +44,117 @@
    "fieldtype": "Table",
    "label": "Overhead Accounts",
    "options": "Culinova Overhead Account"
+  },
+  {
+   "fieldname": "cash_section",
+   "fieldtype": "Section Break",
+   "label": "Cash and Liquidity"
+  },
+  {
+   "description": "Weeks whose forecast closing balance is below this amount are flagged and trigger the cash shortage alert.",
+   "fieldname": "minimum_cash_threshold",
+   "fieldtype": "Currency",
+   "label": "Minimum Cash Threshold"
+  },
+  {
+   "description": "Undrawn facility added to the forecast closing balance to give available liquidity.",
+   "fieldname": "credit_facility_limit",
+   "fieldtype": "Currency",
+   "label": "Credit Facility Limit"
+  },
+  {
+   "default": "13",
+   "fieldname": "forecast_horizon_weeks",
+   "fieldtype": "Int",
+   "label": "Forecast Horizon (Weeks)"
+  },
+  {
+   "default": "0",
+   "fieldname": "include_pipeline_in_forecast",
+   "fieldtype": "Check",
+   "label": "Include Weighted Pipeline in Cash Forecast"
+  },
+  {
+   "default": "30",
+   "description": "Added to a Purchase Order's schedule date to estimate when it will be paid.",
+   "fieldname": "default_supplier_payment_days",
+   "fieldtype": "Int",
+   "label": "Default Supplier Payment Days"
+  },
+  {
+   "default": "30",
+   "description": "Used for unbilled Sales Orders without a payment schedule and for pipeline: expected delivery or close date plus these days.",
+   "fieldname": "default_customer_payment_days",
+   "fieldtype": "Int",
+   "label": "Default Customer Payment Days"
+  },
+  {
+   "default": "14",
+   "description": "Overdue Sales Invoices are expected this many days from today.",
+   "fieldname": "overdue_receipt_delay_days",
+   "fieldtype": "Int",
+   "label": "Overdue Receipt Delay (Days)"
+  },
+  {
+   "fieldname": "projects_section",
+   "fieldtype": "Section Break",
+   "label": "Projects"
+  },
+  {
+   "description": "Supplier payments to this group are reported as subcontractor payments.",
+   "fieldname": "subcontractor_supplier_group",
+   "fieldtype": "Link",
+   "label": "Subcontractor Supplier Group",
+   "options": "Supplier Group"
+  },
+  {
+   "default": "10",
+   "fieldname": "minimum_margin_percent",
+   "fieldtype": "Percent",
+   "label": "Minimum Margin %"
+  },
+  {
+   "default": "35",
+   "description": "A project whose forecast lines have not been updated for this many days is flagged as stale.",
+   "fieldname": "stale_forecast_days",
+   "fieldtype": "Int",
+   "label": "Stale Forecast After (Days)"
+  },
+  {
+   "fieldname": "alerts_section",
+   "fieldtype": "Section Break",
+   "label": "Alerts"
+  },
+  {
+   "default": "30",
+   "description": "The daily summary lists receivables overdue by more than this many days.",
+   "fieldname": "overdue_alert_days",
+   "fieldtype": "Int",
+   "label": "Overdue Alert After (Days)"
+  },
+  {
+   "fieldname": "alert_recipients",
+   "fieldtype": "Table",
+   "label": "Alert Recipients",
+   "options": "Culinova Alert Recipient"
+  },
+  {
+   "fieldname": "send_test_alerts",
+   "fieldtype": "Button",
+   "label": "Send Test Alerts Now"
+  },
+  {
+   "fieldname": "last_cash_alert_date",
+   "fieldtype": "Date",
+   "hidden": 1,
+   "label": "Last Cash Alert Date",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-28 00:00:00.000000",
+ "modified": "2026-11-29 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Culinova",
  "name": "Culinova Settings",
