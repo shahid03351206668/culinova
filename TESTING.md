@@ -5,6 +5,11 @@ is written against the `version-15` branches of frappe and erpnext and must be t
 
 "VERIFY" = could not be confirmed from the v15 source. "Verified" = field read from the version-15 doctype JSON.
 
+> **Update (Project Financial Control, 24 requirements):** the sections "Item 1", "Item 2", "Item 7" and "Item 10"
+> below describe the first version and are **superseded** by "Project Financial Control update" at the end of this
+> file (new formula, new reports, new fields). Items 3-6, 8, 9 and 11 are unchanged. See also
+> `REQUIREMENTS_TRACEABILITY.md`.
+
 ## Deploy
 
 ```
@@ -271,3 +276,155 @@ ask for a small Notification/alert on top.
 - MariaDB functions `DATEDIFF`, `FLOOR`, `GREATEST`, `DATE_FORMAT` (not Postgres compatible).
 - Phase 1 note: Purchase/Sales Invoice tagging coverage still ignores overhead accounts (item expense/income account
   fields were not verified).
+
+---
+
+# Project Financial Control update (24 client requirements)
+
+Nothing below has been run. "VERIFY" = not confirmed in the v15 source. Fields marked verified were read from the
+version-15 doctype JSON (Sales/Purchase Order, Invoice and Item doctypes: `base_net_total`, `base_grand_total`,
+`base_net_amount`, `net_amount`, `net_rate`, `conversion_rate`, `per_billed`, `outstanding_amount`; Payment Schedule
+`due_date`, `payment_amount`; Account `lft`/`rgt`; Sales Order `project`).
+
+## Deploy and order of testing
+
+```
+cd ~/frappe-bench/apps/culinova && git pull
+cd ~/frappe-bench
+bench --site <testsite> migrate        # adds doctypes/fields, runs the seed patch, after_migrate steps
+bench --site <testsite> clear-cache
+bench build --app culinova             # needed: new Project form script public/js/project.js
+bench restart                          # production only
+```
+After migrate open **Error Log** and search "Culinova" (after_migrate steps and the patch only log, never raise).
+Test order: 1) Settings (WP0) 2) Custom fields visible on Project and Sales Order 3) WP1 contract/invoiced
+(Detail view) 4) WP2 Project Receivables/Payables 5) WP4 Cost Categories + Cost to Complete 6) WP3 Cash Schedule
+7) WP5 Project Financial Control 8) WP6 Project Cash Flow Forecast 9) WP7 Funding Gap 10) WP8 dashboards.
+
+Manual step (deliberate): grant role **Project Cost Estimator** its Project permission in Role Permissions Manager
+(Project: read, write at permission level 0) and read on *Culinova Cost Category*. The app does not do this because
+`frappe.permissions.add_permission` first copies every standard Project permission into Custom DocPerm, which would
+silently freeze the client's Project permission setup. Note: once an estimator has write on Project they can edit other
+Project fields too; the hook restricts only the two line tables.
+
+## WP0 Settings (additive)
+
+`revenue_basis` (Net of Tax / Including Tax, default Net of Tax), `closed_orders_count_in_contract` (default ticked),
+`project_cashflow_horizon_months` (default 24), plus `default_estimate_spread_months` (default 3, extra: spreads an
+estimate that has no dates). Rules (also in report messages): contract value, invoiced revenue and open PO
+commitments follow the basis; GL costs are already net of VAT, so profit is like-for-like only on Net of Tax (the report
+warns otherwise). Cash, receivables, payables and all cash-flow figures are always gross.
+
+## WP1 Contract value and invoiced revenue
+
+`utils/project_financials.py`: `get_contract_values`, `get_invoiced_revenue`, `get_contract_invoice_detail`.
+Allocation is by item row: each row's amount goes to the row's project, else the header project, else it is untagged
+(not counted for any project). This replaces the earlier "skip mixed orders" rule.
+Valid order: docstatus 1 and status not Cancelled; Closed counts unless the setting is off; orders with
+`culinova_exclude_from_contract` ticked (Custom Field on Sales Order, after `project`) are left out. Amended orders are
+safe because the original is cancelled (docstatus 2). Invoices: submitted only; credit notes are negative and reduce it.
+PFC view **Contract and Invoice Detail** lists every order/invoice (any docstatus) per project with an Excluded marker
+(Cancelled, Draft, replacement flag, Closed per setting).
+VERIFY: Including Tax basis grosses item amounts up by the document's grand/net total ratio (taxes spread pro rata).
+Documents with `base_net_total` 0 are handled as factor 1.
+
+## WP2 Project Receivables / Project Payables
+
+Reports share `utils/ar_ap_report.py` and `utils/project_receivables.py`. Summary per project: Total Outstanding, Due
+(due_date <= As At), Overdue (due_date < As At, a subset of Due) with 1-30/31-60/61-90/90+ buckets and max days overdue,
+Upcoming (due_date > As At). Invariant Outstanding = Due + Upcoming holds by construction. Detail view: invoice,
+party, project, due date, outstanding, days overdue, expected collection/payment date
+(receivables: due date, overdue = As At + `overdue_receipt_delay_days`; payables: due date, overdue = As At).
+The outstanding amount is split over invoice item rows by each row's share of the net total and allocated to the row's
+project (else header project, else Unassigned); credit notes/returns are negative. Filters: Company, As At, Project,
+Customer or Supplier, Supplier Group (payables).
+Test: totals must equal Accounts Receivable / Accounts Payable (gross).
+VERIFY: return invoices carry negative `outstanding_amount`; MariaDB `DATEDIFF`/`ADDDATE`; invoices with net total 0
+cannot be split and are skipped.
+
+## WP3 Project cash schedule
+
+Child doctype **Culinova Project Cash Schedule Line** (Custom Field table `culinova_cash_schedule` on Project):
+direction, category (Milestone/Advance/Subcontractor/Supplier/Retention/Other), description, party_type/party,
+sales_order, purchase_order, expected_date, amount (gross cash, company currency), status
+(Planned/Invoiced/Settled/Cancelled), linked_invoice_type + linked_invoice (extra type field because a Dynamic Link
+needs one). Counting rules: only Planned counts; an Invoiced line (invoice linked) is not counted because the invoice's
+outstanding takes over; Settled/Cancelled ignored; a Planned outflow referencing a PO replaces that PO's default-timed
+commitment up to the line amount (proportional netting in `utils/project_cashflow.py`).
+Button **Project > Cash Schedule > Fetch from Orders** (`culinova.utils.project_schedule.fetch_from_orders`): creates
+Planned lines from unbilled Sales Order and unpaid Purchase Order payment schedule rows (amount = schedule amount x
+unbilled % x conversion_rate; header project or single item project must equal the project). Idempotent: skips rows with
+the same direction, order and date.
+Editing: Projects Manager, Accounts Manager, System Manager (enforced in the Project validate hook with a clear error).
+VERIFY: `frappe.has_permission(..., throw=True)` argument name; PO payment schedule amounts include taxes and are not
+reduced by advances already paid (`advance_paid`).
+
+## WP4 Cost to Complete
+
+New master **Culinova Cost Category** (category name + mapped accounts or groups); seeded by the post-migrate patch
+(Materials, Subcontractors, Installation, Labour, Transport, Site Expenses, Equipment, Other; never overwrites; copies
+legacy text categories that match a name). The accounts mapping is empty after seeding: the client must fill it for
+categorised actuals (otherwise everything shows as Uncategorised).
+**Culinova Cost Forecast Line** (additive): new `category` (Link), `estimate_to_complete`, `expected_from`,
+`expected_to`, `estimated_by` (set to the saving user), existing `original_budget`, `last_updated` kept; old
+`cost_category` text kept read-only; `forecast_final_cost` kept but hidden and deprecated.
+New formula everywhere: **Estimated Final Cost = actual cost (GL) + open PO commitments + sum(estimate_to_complete)**.
+Controlled entry: only Projects Manager, Accounts Manager, System Manager, Project Cost Estimator (role created
+idempotently) may change the lines. Project `track_changes` is switched on by a Property Setter (setup/roles.py).
+A new or changed line must have a Cost Category. PFC view **Cost Categories**: per project and category original budget,
+actual (GL by account mapping), committed (PO items by `expense_account`; blank = Uncategorised), remaining estimate,
+estimated final.
+VERIFY: `frappe.make_property_setter` call shape (def line read; body not read); committed per category depends on PO
+item `expense_account` being filled.
+
+## WP5 Project Financial Control report
+
+Columns with the client's exact labels, in four groups left to right: Revenue and Receivables | Costs and Payables |
+Forecast | Cash (script reports have no native column-group headers, so the grouping is by column order and the
+message says so). Views: Summary, Contract and Invoice Detail, Cost Categories. With one project selected the report
+returns KPI tiles (report_summary). Margin is None with a "No contract value" flag when contract value is 0. Red =
+below `minimum_margin_percent`, orange = stale cost-to-complete lines (> `stale_forecast_days`), grey margin = no contract.
+Filters: Company, As At, Project, Status (default Open), View. All figures are as at "As At" (lifetime).
+Cash Position (project) = cash in - cash out lifetime (attributed payments).
+
+## WP6 Project Cash Flow Forecast (new report; the actual-only Project Cash Flow is kept)
+
+Rules at the top of `utils/project_cashflow.py`. Rows per month: Actual In/Out (to today), Forecast In/Out, Net,
+Cumulative. Forecast in = outstanding customer invoices by due date (overdue -> today + overdue_receipt_delay_days) +
+Planned inflow lines. Forecast out = outstanding supplier invoices by due date (overdue -> current month) + open PO
+commitments (uninvoiced share of the PO payment schedule rows if any, else item schedule date +
+default_supplier_payment_days, reduced by Planned outflow lines that reference the PO) + Planned outflow lines +
+cost-to-complete estimates spread evenly from Expected From to Expected To (default: next
+default_estimate_spread_months months) and shifted by default_supplier_payment_days. Forecast never lands in a past month.
+Series start at the first actual cash movement (or the project's expected start date) and end at current month +
+`project_cashflow_horizon_months` - 1. Leave Project empty for All Projects. From/To filter the display only; the
+cumulative keeps the earlier history.
+VERIFY: unbilled share uses the PO's `per_billed` (header level), not item billed amounts; advances (`advance_paid`)
+are not netted; the 13-week company forecast does not yet include schedule lines or estimates.
+
+## WP7 Funding Gap and Cash Allocation
+
+Basis **Project Life** (default, from WP6) or **13 Weeks** (the previous logic, unchanged). Project Life columns: first
+deficit month, deficit at that point, peak funding need and its month, end position (+ surplus / - need), receivables
+due, payables due, % of liquidity, cumulative need, Exceeds Liquidity. Tiles: Company Cash Position, Credit Facility,
+Available Liquidity, Total Peak Funding Need, Headroom or Shortfall, Project Surpluses.
+
+## WP8 Dashboards
+
+New Number Cards (Custom method, `utils/cards.py`): Company Cash, Contract Value, Invoiced Revenue, Cash Collected,
+Receivables Due, Receivables Overdue, Payables Due, Payables Overdue, Open PO Commitments, Estimated Final Profit
+(Open projects), Peak Funding Need. New charts: Project Cash Flow Cumulative, Peak Funding Need by Project.
+Existing dashboards and the workspace are **extended** (missing cards, charts, shortcuts added; nothing removed or
+reordered); new ones are created if missing. Cards use the user's default Company and Open projects.
+VERIFY (unchanged from before): custom card `document_type`; Report-chart filter parsing (dynamic_filters_json is read by
+code I did not fetch); workspace shortcut child field names (`report_ref_doctype` is a read-only Link in v15).
+Verified this round: the card widget calls the method with `{"filters": ...}`; a chart of type Report calls
+`frappe.desk.query_report.run` and maps `x_field` and `y_axis` rows to the report's data.
+
+## Open questions for the client
+
+- Approved variations: modelled only through extra Sales Orders or the contract override. Confirm.
+- Retention and advances: how are they booked today? (affects cash attribution and Planned lines).
+- Cost-to-complete entry: who may enter it (roles above) and should estimators see other Project fields?
+- Should the 13-week company forecast include Planned schedule lines and estimates?
+- Is Net of Tax the intended basis for contract value and commitments?

@@ -10,6 +10,7 @@ DateDiff = CustomFunction("DATEDIFF", ["a", "b"])
 Floor = CustomFunction("FLOOR", ["x"])
 Greatest = CustomFunction("GREATEST", ["a", "b"])
 DateFormat = CustomFunction("DATE_FORMAT", ["d", "f"])
+AddDays = CustomFunction("ADDDATE", ["d", "n"])  # ADDDATE(date, n days)
 
 SETTINGS_DEFAULTS = {
 	"minimum_cash_threshold": 0,
@@ -23,6 +24,10 @@ SETTINGS_DEFAULTS = {
 	"stale_forecast_days": 35,
 	"forecast_horizon_weeks": 13,
 	"include_pipeline_in_forecast": 0,
+	"revenue_basis": "Net of Tax",
+	"closed_orders_count_in_contract": 1,
+	"project_cashflow_horizon_months": 24,
+	"default_estimate_spread_months": 3,
 }
 
 
@@ -38,6 +43,8 @@ def get_settings():
 	out["excluded_voucher_types"] = [r.voucher_type for r in (doc.get("excluded_voucher_types") or []) if r.voucher_type]
 	if out["forecast_horizon_weeks"] < 1:
 		out["forecast_horizon_weeks"] = 13
+	if int(out["project_cashflow_horizon_months"] or 0) < 1:
+		out["project_cashflow_horizon_months"] = 24
 	return out
 
 
@@ -51,9 +58,36 @@ def company_currency(company):
 	return frappe.get_cached_value("Company", company, "default_currency")
 
 
+def has_field(doctype, fieldname):
+	"""True if the doctype currently has the field (guards custom fields that may not exist yet)."""
+	return frappe.get_meta(doctype).has_field(fieldname)
+
+
 def is_set(field):
 	"""Criterion: the Link/Data field has a non-empty value."""
 	return IfNull(field, "") != ""
+
+
+def tax_factor(header):
+	"""Pro-rata gross-up factor of a document: base_grand_total / base_net_total (1 when net total is 0)."""
+	return Case().when(header.base_net_total != 0, header.base_grand_total / header.base_net_total).else_(1)
+
+
+def basis_amount(header, item, basis, field="base_net_amount"):
+	"""Item amount (company currency) on the configured revenue basis.
+
+	Net of Tax: the item's net amount. Including Tax: the net amount grossed up by the document's
+	grand-total / net-total ratio (taxes spread pro rata over the items).
+	"""
+	amount = getattr(item, field)
+	if basis == "Including Tax":
+		return amount * tax_factor(header)
+	return amount
+
+
+def item_project(item, header):
+	"""Project of an item row: the row's own project, else the header's, else "" (untagged)."""
+	return Case().when(is_set(item.project), item.project).else_(IfNull(header.project, ""))
 
 
 def descendant_accounts(listed):
@@ -77,6 +111,9 @@ def project_resolver(header, item_doctype, parenttype, alias):
 	Returns (items_subquery, term). The caller must `.left_join(items_subquery).on(items_subquery.parent == header.name)`.
 	term = header project; else the single project shared by all item rows; else "Mixed"
 	(item rows disagree or only some rows tagged); else "" (untagged).
+
+	Used where one project per document is enough (payment attribution, 13-week cash forecast).
+	Contract value, invoiced revenue, receivables and payables use item-level allocation instead.
 	"""
 	it = frappe.qb.DocType(item_doctype)
 	items = (

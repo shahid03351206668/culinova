@@ -19,6 +19,10 @@
   "subcontractor_supplier_group",
   "minimum_margin_percent",
   "stale_forecast_days",
+  "revenue_basis",
+  "closed_orders_count_in_contract",
+  "project_cashflow_horizon_months",
+  "default_estimate_spread_months",
   "alerts_section",
   "overdue_alert_days",
   "alert_recipients",
@@ -76,7 +80,7 @@
   },
   {
    "default": "30",
-   "description": "Added to a Purchase Order's schedule date to estimate when it will be paid.",
+   "description": "Added to a Purchase Order's schedule date to estimate when it will be paid. Also the lag applied to cost-to-complete estimates.",
    "fieldname": "default_supplier_payment_days",
    "fieldtype": "Int",
    "label": "Default Supplier Payment Days"
@@ -115,10 +119,39 @@
   },
   {
    "default": "35",
-   "description": "A project whose forecast lines have not been updated for this many days is flagged as stale.",
+   "description": "A project whose cost-to-complete lines have not been updated for this many days is flagged as stale.",
    "fieldname": "stale_forecast_days",
    "fieldtype": "Int",
    "label": "Stale Forecast After (Days)"
+  },
+  {
+   "default": "Net of Tax",
+   "description": "Contract value, invoiced revenue and open PO commitments follow this basis. Net of Tax compares like with like with project costs from the GL (already net of VAT). Cash, receivables, payables and all cash-flow figures are always gross.",
+   "fieldname": "revenue_basis",
+   "fieldtype": "Select",
+   "label": "Revenue Basis",
+   "options": "Net of Tax\nIncluding Tax"
+  },
+  {
+   "default": "1",
+   "description": "If unticked, Sales Orders with status Closed are left out of Contract Value.",
+   "fieldname": "closed_orders_count_in_contract",
+   "fieldtype": "Check",
+   "label": "Closed Sales Orders Count in Contract Value"
+  },
+  {
+   "default": "24",
+   "description": "Monthly project cash flow forecast runs from the current month for this many months.",
+   "fieldname": "project_cashflow_horizon_months",
+   "fieldtype": "Int",
+   "label": "Project Cash Flow Horizon (Months)"
+  },
+  {
+   "default": "3",
+   "description": "A cost-to-complete estimate without Expected From / To dates is spread over this many months starting today.",
+   "fieldname": "default_estimate_spread_months",
+   "fieldtype": "Int",
+   "label": "Default Estimate Spread (Months)"
   },
   {
    "fieldname": "alerts_section",
@@ -154,7 +187,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 00:00:00.000000",
+ "modified": "2026-11-30 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Culinova",
  "name": "Culinova Settings",

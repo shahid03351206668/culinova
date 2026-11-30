@@ -261,3 +261,6 @@ scheduler_events = {
 		"culinova.utils.alerts.run_daily_alerts",
 	],
 }
+
+# Project form script: "Fetch from Orders" button for the cash schedule.
+doctype_js = {"Project": "public/js/project.js"}

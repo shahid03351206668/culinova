@@ -147,14 +147,9 @@ def project_margin_alert(force=False):
 
 	s = get_settings()
 	sections = []
-	year_start = f"{getdate(today()).year}-01-01"
 	for company in frappe.get_all("Company", pluck="name"):
 		cur = company_currency(company)
-		flagged = [
-			r
-			for r in get_project_summary(company, year_start, today(), status="Open")
-			if r["below_margin"] or r["stale"]
-		]
+		flagged = [r for r in get_project_summary(company, today(), status="Open") if r["below_margin"] or r["stale"]]
 		if not flagged:
 			continue
 		rows = [
@@ -163,7 +158,7 @@ def project_margin_alert(force=False):
 				r["project_name"] or "",
 				fmt_money(r["contract_value"], currency=cur),
 				fmt_money(r["expected_profit"], currency=cur),
-				f"{flt(r['margin_pct']):.1f}%",
+				f"{flt(r['margin_pct']):.1f}%" if r["margin_pct"] is not None else _("No contract value"),
 				r["forecast_status"],
 			]
 			for r in flagged
@@ -178,7 +173,7 @@ def project_margin_alert(force=False):
 	if not sections:
 		return _("No project below minimum margin or with a stale forecast")
 
-	intro = _("Projects with expected margin below {0}% or forecast lines not updated for {1} days:").format(
+	intro = _("Projects with expected final profit margin below {0}% or cost-to-complete lines not updated for {1} days:").format(
 		s.minimum_margin_percent, s.stale_forecast_days
 	)
 	_send(recipients, _("Project margin and forecast alert"), "<p>" + escape_html(intro) + "</p>" + "".join(sections))

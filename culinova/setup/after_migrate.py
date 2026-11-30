@@ -10,6 +10,7 @@ import frappe
 
 STEPS = (
 	"culinova.setup.custom_fields",
+	"culinova.setup.roles",
 	"culinova.setup.dashboards",
 )
 
