@@ -15,6 +15,7 @@ from frappe import _
 from frappe.utils import flt, fmt_money, today
 
 from culinova.utils.cash import get_cash_forecast, get_company_liquidity
+from culinova.utils.common import is_demo_mode
 from culinova.utils.project_cashflow import analyse, get_project_cashflow
 from culinova.utils.project_receivables import get_payables_summary, get_receivables_summary
 
@@ -24,7 +25,8 @@ def execute(filters=None):
 	if not filters.company:
 		frappe.throw(_("Company is required"))
 
-	if filters.basis == "13 Weeks":
+	# The 13-week basis belongs to a later phase: while the Phase 1 demo setting is on, only Project Life is shown.
+	if filters.basis == "13 Weeks" and not is_demo_mode():
 		return _weekly(filters)
 	return _project_life(filters)
 
@@ -74,17 +76,35 @@ def _project_life(filters):
 	total_surplus = sum(r["surplus"] for r in records)
 	gap = liq["liquidity"] - total_need  # > 0 headroom, < 0 shortfall
 
-	message = _(
-		"Basis: project life (monthly actual + forecast). Company liquidity today: cash {0} + facility {1} = {2}. "
-		"Total peak funding need {3} => {4} {5}. Needs are summed down the ranking; the first 'Yes' is the project at "
-		"which combined peaks exceed liquidity (conservative: peaks may fall in different months)."
-	).format(
-		fmt_money(liq["cash"], currency=currency),
-		fmt_money(liq["facility"], currency=currency),
-		fmt_money(liq["liquidity"], currency=currency),
-		fmt_money(total_need, currency=currency),
-		_("headroom") if gap >= 0 else _("shortfall"),
-		fmt_money(abs(gap), currency=currency),
+	message = "<br>".join(
+		[
+			_("<b>Funding Gap and Cash Allocation</b>, per project, by month."),
+			_(
+				"Funding Gap: First Deficit Month = the first month in which the project's cumulative cash flow is below "
+				"zero (Deficit at That Point = how far below). Peak Funding Need = the largest shortfall, i.e. the lowest "
+				"cumulative cash flow, and the month it happens. End Position = cumulative cash flow in the last forecast "
+				"month (+ surplus / - need). Cumulative cash flow starts at the project's first payment and combines "
+				"actual and forecast cash, as in the Project Cash Flow Forecast report."
+			),
+			_(
+				"Company Cash Position = bank and cash balances today ({0}). Available Liquidity = Company Cash Position + "
+				"credit facility ({1}) = {2}."
+			).format(
+				fmt_money(liq["cash"], currency=currency),
+				fmt_money(liq["facility"], currency=currency),
+				fmt_money(liq["liquidity"], currency=currency),
+			),
+			_(
+				"Cash Allocation: projects are ranked by Peak Funding Need. Cumulative Funding Need = running total "
+				"down the ranking; Exceeds Available Liquidity = Yes once that total is above Available Liquidity. "
+				"Total Peak Funding Need {0}: {1} {2}. Peaks of different projects may fall in different months, so "
+				"the total is cautious."
+			).format(
+				fmt_money(total_need, currency=currency),
+				_("headroom") if gap >= 0 else _("shortfall"),
+				fmt_money(abs(gap), currency=currency),
+			),
+		]
 	)
 
 	def tile(label, value, indicator=None):
@@ -126,11 +146,16 @@ def _life_columns():
 		{"fieldname": "peak_month", "label": _("Month of Peak"), "fieldtype": "Data", "width": 100},
 		{"fieldname": "end_position", "label": _("End Position (+ surplus / - need)"), **cur},
 		{"fieldname": "surplus", "label": _("Surplus"), **cur},
-		{"fieldname": "receivables_due", "label": _("Receivables Due"), **cur},
-		{"fieldname": "payables_due", "label": _("Payables Due"), **cur},
-		{"fieldname": "pct_liquidity", "label": _("% of Liquidity"), "fieldtype": "Percent", "width": 100},
-		{"fieldname": "cumulative_need", "label": _("Cumulative Need"), **cur},
-		{"fieldname": "exceeds_liquidity", "label": _("Exceeds Liquidity"), "fieldtype": "Data", "width": 110},
+		{"fieldname": "receivables_due", "label": _("Customer Due Receivables"), **cur},
+		{"fieldname": "payables_due", "label": _("Supplier Payables Due"), **cur},
+		{"fieldname": "pct_liquidity", "label": _("% of Available Liquidity"), "fieldtype": "Percent", "width": 100},
+		{"fieldname": "cumulative_need", "label": _("Cumulative Funding Need"), **cur},
+		{
+			"fieldname": "exceeds_liquidity",
+			"label": _("Exceeds Available Liquidity"),
+			"fieldtype": "Data",
+			"width": 110,
+		},
 		{"fieldname": "currency", "label": _("Currency"), "fieldtype": "Link", "options": "Currency", "hidden": 1},
 	]
 

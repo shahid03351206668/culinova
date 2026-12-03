@@ -4,17 +4,21 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "demo_section",
+  "demo_mode",
+  "tagging_section",
   "excluded_voucher_types",
   "overhead_section",
   "overhead_accounts",
   "cash_section",
-  "minimum_cash_threshold",
   "credit_facility_limit",
+  "default_supplier_payment_days",
+  "overdue_receipt_delay_days",
+  "forecast_section",
+  "minimum_cash_threshold",
   "forecast_horizon_weeks",
   "include_pipeline_in_forecast",
-  "default_supplier_payment_days",
   "default_customer_payment_days",
-  "overdue_receipt_delay_days",
   "projects_section",
   "subcontractor_supplier_group",
   "minimum_margin_percent",
@@ -24,12 +28,31 @@
   "project_cashflow_horizon_months",
   "default_estimate_spread_months",
   "alerts_section",
+  "enable_alerts",
   "overdue_alert_days",
   "alert_recipients",
   "send_test_alerts",
   "last_cash_alert_date"
  ],
  "fields": [
+  {
+   "fieldname": "demo_section",
+   "fieldtype": "Section Break",
+   "label": "Phase 1 Demo"
+  },
+  {
+   "default": "1",
+   "description": "While ticked, only Project Financial Control is shown (its reports, dashboard and workspace) and no alert emails are sent. Untick to bring back everything else. Saving a change here rebuilds the Culinova Finance workspace and dashboards.",
+   "fieldname": "demo_mode",
+   "fieldtype": "Check",
+   "label": "Phase 1 demo: show only Project Financial Control"
+  },
+  {
+   "depends_on": "eval:!doc.demo_mode",
+   "fieldname": "tagging_section",
+   "fieldtype": "Section Break",
+   "label": "Project Tagging Coverage"
+  },
   {
    "description": "Journal Entries of these voucher types (and anything flagged Is Opening) are ignored by the Project Tagging Coverage report, because they are system-generated or legacy and cannot be tagged by users.",
    "fieldname": "excluded_voucher_types",
@@ -38,6 +61,7 @@
    "options": "Culinova Excluded Voucher Type"
   },
   {
+   "depends_on": "eval:!doc.demo_mode",
    "fieldname": "overhead_section",
    "fieldtype": "Section Break",
    "label": "Overhead Accounts"
@@ -55,16 +79,36 @@
    "label": "Cash and Liquidity"
   },
   {
+   "description": "Undrawn facility added to the company's cash to give available liquidity (Funding Gap and Cash Allocation).",
+   "fieldname": "credit_facility_limit",
+   "fieldtype": "Currency",
+   "label": "Credit Facility Limit"
+  },
+  {
+   "default": "30",
+   "description": "Added to a Purchase Order's schedule date to estimate when it will be paid. Also the lag applied to cost-to-complete estimates.",
+   "fieldname": "default_supplier_payment_days",
+   "fieldtype": "Int",
+   "label": "Default Supplier Payment Days"
+  },
+  {
+   "default": "14",
+   "description": "Overdue Sales Invoices are expected this many days from today.",
+   "fieldname": "overdue_receipt_delay_days",
+   "fieldtype": "Int",
+   "label": "Overdue Receipt Delay (Days)"
+  },
+  {
+   "depends_on": "eval:!doc.demo_mode",
+   "fieldname": "forecast_section",
+   "fieldtype": "Section Break",
+   "label": "13-Week Cash Forecast"
+  },
+  {
    "description": "Weeks whose forecast closing balance is below this amount are flagged and trigger the cash shortage alert.",
    "fieldname": "minimum_cash_threshold",
    "fieldtype": "Currency",
    "label": "Minimum Cash Threshold"
-  },
-  {
-   "description": "Undrawn facility added to the forecast closing balance to give available liquidity.",
-   "fieldname": "credit_facility_limit",
-   "fieldtype": "Currency",
-   "label": "Credit Facility Limit"
   },
   {
    "default": "13",
@@ -80,24 +124,10 @@
   },
   {
    "default": "30",
-   "description": "Added to a Purchase Order's schedule date to estimate when it will be paid. Also the lag applied to cost-to-complete estimates.",
-   "fieldname": "default_supplier_payment_days",
-   "fieldtype": "Int",
-   "label": "Default Supplier Payment Days"
-  },
-  {
-   "default": "30",
    "description": "Used for unbilled Sales Orders without a payment schedule and for pipeline: expected delivery or close date plus these days.",
    "fieldname": "default_customer_payment_days",
    "fieldtype": "Int",
    "label": "Default Customer Payment Days"
-  },
-  {
-   "default": "14",
-   "description": "Overdue Sales Invoices are expected this many days from today.",
-   "fieldname": "overdue_receipt_delay_days",
-   "fieldtype": "Int",
-   "label": "Overdue Receipt Delay (Days)"
   },
   {
    "fieldname": "projects_section",
@@ -154,9 +184,17 @@
    "label": "Default Estimate Spread (Months)"
   },
   {
+   "depends_on": "eval:!doc.demo_mode",
    "fieldname": "alerts_section",
    "fieldtype": "Section Break",
    "label": "Alerts"
+  },
+  {
+   "default": "0",
+   "description": "Off by default. While off, the daily alert job sends nothing. Alerts are never sent while the Phase 1 demo setting is ticked.",
+   "fieldname": "enable_alerts",
+   "fieldtype": "Check",
+   "label": "Send alert emails"
   },
   {
    "default": "30",
@@ -187,7 +225,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-30 00:00:00.000000",
+ "modified": "2026-12-03 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Culinova",
  "name": "Culinova Settings",

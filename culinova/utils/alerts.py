@@ -11,7 +11,7 @@ from frappe.utils import add_days, escape_html, flt, fmt_money, getdate, today
 from pypika import Order
 from pypika.functions import Min
 
-from culinova.utils.common import company_currency, get_settings
+from culinova.utils.common import company_currency, get_settings, is_alerts_enabled, is_demo_mode
 
 TABLE_STYLE = "border-collapse:collapse;font-size:12px"
 TH_STYLE = "text-align:left;padding:4px 10px;border-bottom:1px solid #999;background:#f4f5f6"
@@ -22,7 +22,10 @@ TD_STYLE = "padding:4px 10px;border-bottom:1px solid #e5e5e5"
 
 
 def run_daily_alerts():
-	"""Scheduler entry point (daily)."""
+	"""Scheduler entry point (daily). Does nothing unless "Send alert emails" is ticked in Culinova Settings (off by
+	default, so no emails go out during the Phase 1 demo)."""
+	if not is_alerts_enabled() or is_demo_mode():
+		return
 	for job in (cash_shortage_alert, overdue_summary_alert, project_margin_alert):
 		try:
 			job()
@@ -32,8 +35,11 @@ def run_daily_alerts():
 
 @frappe.whitelist()
 def send_test_alerts():
-	"""Run all alert jobs now, ignoring the once-a-day guard. System Manager only."""
+	"""Run all alert jobs now, ignoring the once-a-day guard. System Manager only. Refused while the Phase 1 demo
+	setting is on (the button is also hidden then)."""
 	frappe.only_for("System Manager")
+	if is_demo_mode():
+		frappe.throw(_("Test alerts are switched off while the Phase 1 demo setting is on."))
 	results = []
 	for label, job in (
 		(_("Cash shortage"), cash_shortage_alert),
@@ -223,6 +229,8 @@ def _table(headers, rows):
 
 
 def _send(recipients, subject, html):
+	if is_demo_mode():
+		return  # last line of defence: no email is ever queued while the Phase 1 demo setting is on
 	frappe.sendmail(recipients=recipients, subject=subject, message=html)
 	for user in get_settings().alert_recipients:
 		try:

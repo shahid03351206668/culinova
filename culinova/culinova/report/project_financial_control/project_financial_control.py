@@ -64,16 +64,40 @@ def execute(filters=None):
 
 
 def _message(filters, settings):
-	msg = _(
-		"As at {0}. Groups, left to right: Revenue and Receivables | Costs and Payables | Forecast | Cash. "
-		"Contract Value, Invoiced Revenue and Open PO Commitments are {1} (Culinova Settings > Revenue Basis); Actual "
-		"Project Costs come from the GL (net of VAT). Cash, receivables, payables and payments are always gross. "
-		"Estimated Final Cost = Actual Project Costs + Open PO Commitments + Cost to Complete. Margin is empty when "
-		"there is no contract value. Red = margin below {2}%; orange = cost-to-complete lines stale."
-	).format(filters.to_date, settings.revenue_basis, settings.minimum_margin_percent)
-	if settings.revenue_basis == "Including Tax":
-		msg += " " + _("WARNING: revenue is tax-inclusive but GL costs are net, so profit mixes the two bases.")
-	return msg
+	"""Plain-language formulas shown above the table (the message is rendered as HTML by the report page)."""
+	including_tax = settings.revenue_basis == "Including Tax"
+	basis = _("including tax") if including_tax else _("before tax")
+	lines = [
+		_("<b>Project Financial Control</b> as at {0}. Columns, left to right: Revenue and Receivables | Costs and Payables | Forecast | Cash.").format(
+			filters.to_date
+		),
+		_("Contract Value = valid Sales Orders of the project ({0}). Invoiced Revenue = submitted Sales Invoices ({0}).").format(
+			basis
+		),
+		_("Cash Collected and Supplier Payments = payments actually received and made, including tax."),
+		_(
+			"Customer and Supplier Invoiced Outstanding = unpaid invoice balances today, including tax. "
+			"Due = due date on or before {0}; Overdue = due date before {0}; Upcoming = due date after {0}."
+		).format(filters.to_date),
+		_(
+			"Actual Project Costs = costs booked to the project in the accounts (before tax). "
+			"Open PO Commitments = purchase order value not yet invoiced ({0})."
+		).format(basis),
+		_("Estimated Final Cost = Actual Project Costs + Open PO Commitments + Cost to Complete."),
+		_("Expected Final Profit = Contract Value - Estimated Final Cost."),
+		_(
+			"Expected Final Profit Margin = Expected Final Profit / Contract Value. It is left empty, with the note "
+			"'No contract value', when the Contract Value is zero."
+		),
+		_("Red = margin below {0}%. Orange = Cost to Complete not updated for more than {1} days.").format(
+			settings.minimum_margin_percent, settings.stale_forecast_days
+		),
+	]
+	if including_tax:
+		lines.append(
+			_("Warning: revenue is shown including tax but project costs are before tax, so the profit mixes the two.")
+		)
+	return "<br>".join(lines)
 
 
 def _columns():
@@ -105,9 +129,14 @@ def _columns():
 		{"fieldname": "estimated_final_cost", "label": _("Estimated Final Cost"), **cur},
 		{"fieldname": "expected_profit", "label": _("Expected Final Profit"), **cur},
 		{"fieldname": "margin_pct", "label": _("Expected Final Profit Margin"), "fieldtype": "Percent", "width": 130},
-		{"fieldname": "contract_flag", "label": _("Contract Flag"), "fieldtype": "Data", "width": 120},
-		{"fieldname": "forecast_updated", "label": _("Forecast Last Updated"), "fieldtype": "Datetime", "width": 150},
-		{"fieldname": "forecast_status", "label": _("Forecast Status"), "fieldtype": "Data", "width": 160},
+		{"fieldname": "contract_flag", "label": _("Margin Note"), "fieldtype": "Data", "width": 120},
+		{
+			"fieldname": "forecast_updated",
+			"label": _("Cost to Complete Last Updated"),
+			"fieldtype": "Datetime",
+			"width": 150,
+		},
+		{"fieldname": "forecast_status", "label": _("Cost to Complete Status"), "fieldtype": "Data", "width": 160},
 		# Cash
 		{"fieldname": "cash_position", "label": _("Cash Position"), **cur},
 		{"fieldname": "currency", "label": _("Currency"), "fieldtype": "Link", "options": "Currency", "hidden": 1},
@@ -145,6 +174,15 @@ def _report_summary(r, filters, currency):
 
 	profit_indicator = "Red" if r["expected_profit"] < 0 else "Green"
 	margin = r["margin_pct"]
+	if margin is None:  # no contract value: show the note instead of a number, never an error
+		margin_tile = tile(_("Expected Final Profit Margin"), _("No contract value"), datatype="Data", indicator="Grey")
+	else:
+		margin_tile = tile(
+			_("Expected Final Profit Margin"),
+			margin,
+			datatype="Percent",
+			indicator="Red" if r["below_margin"] else "Green",
+		)
 	return [
 		tile(_("Contract Value"), r["contract_value"]),
 		tile(_("Invoiced Revenue"), r["invoiced_revenue"]),
@@ -155,12 +193,7 @@ def _report_summary(r, filters, currency):
 		tile(_("Cost to Complete"), r["cost_to_complete"]),
 		tile(_("Estimated Final Cost"), r["estimated_final_cost"]),
 		tile(_("Expected Final Profit"), r["expected_profit"], indicator=profit_indicator),
-		tile(
-			_("Expected Final Profit Margin"),
-			margin if margin is not None else 0,
-			datatype="Percent",
-			indicator=("Red" if r["below_margin"] else "Green") if margin is not None else "Grey",
-		),
+		margin_tile,
 		tile(_("Cash Position"), r["cash_position"]),
 		tile(_("Company Cash Position"), bank_cash_balance(filters.company, filters.to_date)),
 	]
@@ -171,12 +204,13 @@ def _report_summary(r, filters, currency):
 
 def _detail_message(settings):
 	return _(
-		"Every Sales Order and Sales Invoice allocated to a project, item row by item row (item project, else "
-		"header project), on the {0} basis. Counted = Amount unless Excluded. Cancelled and Draft documents are "
-		"listed as Excluded. Credit notes carry negative amounts. Orders flagged 'Exclude from Project Contract "
-		"Value' (replacement orders that were not cancelled) are excluded; Closed orders are {1}."
+		"Every Sales Order and Sales Invoice behind Contract Value and Invoiced Revenue, line by line: a line counts for "
+		"the project named on the line, otherwise the project named on the order or invoice. Amounts are shown {0}. "
+		"Counted = Amount, unless the document is listed as Excluded (Cancelled, Draft, ticked 'Exclude from Project "
+		"Contract Value' because it replaces another order, or Closed when closed orders are left out). Closed orders "
+		"are currently {1}. Credit notes are negative."
 	).format(
-		settings.revenue_basis,
+		_("including tax") if settings.revenue_basis == "Including Tax" else _("before tax"),
 		_("counted") if settings.closed_orders_count_in_contract else _("excluded"),
 	)
 
@@ -202,10 +236,11 @@ def _detail_columns():
 
 def _category_message():
 	return _(
-		"Per project and Cost Category: Original Budget and Remaining Estimate come from the Cost to Complete lines; "
-		"Actual is GL expense with the project, grouped by the account mapping of each Cost Category (unmapped "
-		"accounts = Uncategorised); Committed is open PO value grouped by the PO item's expense account (blank = "
-		"Uncategorised). Estimated Final = Actual + Committed + Remaining Estimate."
+		"Per project and Cost Category. Original Budget and Remaining Estimate come from the Cost to Complete lines of "
+		"the project. Actual = costs booked to the project, grouped by the accounts listed in each Cost Category "
+		"(accounts not listed in any category appear as Uncategorised). Committed = purchase order value not yet "
+		"invoiced, grouped by the expense account on the order line (a blank account appears as Uncategorised). "
+		"Estimated Final = Actual + Committed + Remaining Estimate."
 	)
 
 

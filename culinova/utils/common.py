@@ -2,6 +2,7 @@
 
 import frappe
 from frappe.query_builder.functions import IfNull, Sum
+from frappe.utils import cint
 from pypika import CustomFunction
 from pypika.functions import Max, Min
 from pypika.terms import Case
@@ -46,6 +47,23 @@ def get_settings():
 	if int(out["project_cashflow_horizon_months"] or 0) < 1:
 		out["project_cashflow_horizon_months"] = 24
 	return out
+
+
+def is_demo_mode():
+	"""True while "Phase 1 demo: show only Project Financial Control" is ticked in Culinova Settings.
+
+	Reads the stored row directly. frappe.db.get_single_value() returns 0 for a Check that was never stored (it does
+	not apply the field default), but a site that never stored the setting must behave like the field default (on).
+	"""
+	value = frappe.db.get_singles_dict("Culinova Settings").get("demo_mode")
+	if value is None or value == "":
+		return True
+	return bool(cint(value))
+
+
+def is_alerts_enabled():
+	"""True when "Send alert emails" is ticked (default off, also when never stored)."""
+	return bool(cint(frappe.db.get_singles_dict("Culinova Settings").get("enable_alerts")))
 
 
 def default_company():

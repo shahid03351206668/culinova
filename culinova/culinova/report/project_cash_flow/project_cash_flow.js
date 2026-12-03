@@ -12,7 +12,12 @@ frappe.query_reports["Project Cash Flow"] = {
 			fieldname: "from_date",
 			label: __("From Date"),
 			fieldtype: "Date",
-			default: frappe.datetime.year_start(),
+			// Start of the fiscal year (ERPNext helper, as in the standard accounts reports); calendar year if unknown.
+			default: (() => {
+				const fy =
+					typeof erpnext !== "undefined" && erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), true);
+				return (fy && fy[1]) || frappe.datetime.year_start();
+			})(),
 			reqd: 1,
 		},
 		{

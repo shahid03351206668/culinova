@@ -693,13 +693,13 @@ def get_project_summary(company, as_of, project=None, status=None):
 		updated = ctc_updated.get(name)
 		if name in has_lines:
 			if updated is None:
-				forecast_status, stale = "Stale (never updated)", True
+				forecast_status, stale = "Out of date (never updated)", True
 			else:
 				age = date_diff(getdate(now), getdate(updated))
 				stale = age > cint(settings.stale_forecast_days)
-				forecast_status = f"Stale ({age} days)" if stale else "Current"
+				forecast_status = f"Out of date ({age} days)" if stale else "Up to date"
 		else:
-			stale, forecast_status = False, "No cost-to-complete lines"
+			stale, forecast_status = False, "Not entered"
 
 		rec = receivables.get(name, {})
 		pay = payables.get(name, {})

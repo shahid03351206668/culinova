@@ -51,12 +51,24 @@ def execute(filters=None):
 
 	data = sorted(agg.values(), key=lambda d: (d["period"], d["project"]) if period_only else (d["project"], d["period"]))
 	for d in data:
-		d["outflow"] = d["supplier"] + d["subcontractor"] + d["other"]
+		d["supplier_payments"] = d["supplier"] + d["subcontractor"]  # as in Project Financial Control
+		d["outflow"] = d["supplier_payments"] + d["other"]
 		d["net"] = d["inflow"] - d["outflow"]
 
-	message = _(
-		"Payments are attributed to the project of the invoice/order they settle. 'Mixed' = item rows of that "
-		"document carry different projects. Amounts are payment allocations in the payment's own currency."
+	message = "<br>".join(
+		[
+			_("<b>Project Cash Flow</b> (actual payments) from {0} to {1}.").format(filters.from_date, filters.to_date),
+			_(
+				"Cash Collected = money received. Supplier Payments = money paid to suppliers, including subcontractors "
+				"(the 'of which Subcontractors' column shows the subcontractor part again). Other Outflows = all other "
+				"payments. Net Cash Flow = Cash Collected - Supplier Payments - Other Outflows."
+			),
+			_(
+				"Each payment goes to the project of the invoice or order it settles. A payment, or the unapplied part "
+				"of one, with no project is shown as 'Unassigned'. An invoice whose lines belong to different projects "
+				"is shown as 'Mixed'. Internal transfers are left out. Amounts include tax."
+			),
+		]
 	)
 	return _columns(period), data, message, (_chart(data) if period_only else None)
 
@@ -66,12 +78,12 @@ def _columns(period):
 	return [
 		{"fieldname": "project", "label": _("Project"), "fieldtype": "Data", "width": 140},
 		{"fieldname": "period", "label": _(period), "fieldtype": "Data", "width": 90},
-		{"fieldname": "inflow", "label": _("Inflows"), **cur},
-		{"fieldname": "supplier", "label": _("Supplier Payments"), **cur},
-		{"fieldname": "subcontractor", "label": _("Subcontractor Payments"), **cur},
+		{"fieldname": "inflow", "label": _("Cash Collected"), **cur},
+		{"fieldname": "supplier_payments", "label": _("Supplier Payments"), **cur},
+		{"fieldname": "subcontractor", "label": _("of which Subcontractors"), **cur},
 		{"fieldname": "other", "label": _("Other Outflows"), **cur},
 		{"fieldname": "outflow", "label": _("Total Outflows"), **cur},
-		{"fieldname": "net", "label": _("Net Cash"), **cur},
+		{"fieldname": "net", "label": _("Net Cash Flow"), **cur},
 		{"fieldname": "currency", "label": _("Currency"), "fieldtype": "Link", "options": "Currency", "hidden": 1},
 	]
 
@@ -83,8 +95,8 @@ def _chart(data):
 		"data": {
 			"labels": [d["period"] for d in data],
 			"datasets": [
-				{"name": _("Inflows"), "values": [d["inflow"] for d in data]},
-				{"name": _("Outflows"), "values": [d["outflow"] for d in data]},
+				{"name": _("Cash Collected"), "values": [d["inflow"] for d in data]},
+				{"name": _("Total Outflows"), "values": [d["outflow"] for d in data]},
 			],
 		},
 		"type": "bar",

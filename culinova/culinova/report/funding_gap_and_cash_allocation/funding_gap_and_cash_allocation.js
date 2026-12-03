@@ -34,6 +34,22 @@ frappe.query_reports["Funding Gap and Cash Allocation"] = {
 			depends_on: "eval:doc.basis=='13 Weeks'",
 		},
 	],
+	onload(report) {
+		// Phase 1 demo: the 13-week basis belongs to a later phase, so only "Project Life" is offered. The server also
+		// ignores "13 Weeks" while the demo setting is on, so this only tidies the filter bar.
+		frappe.call({
+			method: "culinova.setup.demo_mode.demo_mode_enabled",
+			callback(r) {
+				if (!r.message) return;
+				const basis = report.get_filter("basis", false);
+				if (!basis) return;
+				basis.df.options = "Project Life";
+				basis.refresh();
+				basis.set_value("Project Life");
+				report.toggle_filter_display("basis", true);
+			},
+		});
+	},
 	formatter(value, row, column, data, default_formatter) {
 		value = default_formatter(value, row, column, data);
 		if (

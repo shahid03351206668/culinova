@@ -102,7 +102,7 @@ Test: pick one PO, compare amount/billed; pick one unpaid Purchase Invoice, chec
 Assumptions / VERIFY:
 - Amounts are PO **item** amounts (before taxes), converted with the PO `conversion_rate`.
 - Received-not-billed = max(received_qty x rate - billed_amt, 0): assumes rate and received_qty are in the same UOM.
-- Ageing is by days past due date as at "As Of" using the invoice's *current* outstanding (not a historical
+- Ageing is by days past due date as at "As At" (the filter was renamed from "As Of") using the invoice's *current* outstanding (not a historical
   as-at-date outstanding). Not-yet-due falls in 0-30.
 - PO rows with no project show as "Unassigned"; project resolution for invoices can show "Mixed".
 
@@ -428,3 +428,130 @@ Verified this round: the card widget calls the method with `{"filters": ...}`; a
 - Cost-to-complete entry: who may enter it (roles above) and should estimators see other Project fields?
 - Should the 13-week company forecast include Planned schedule lines and estimates?
 - Is Net of Tax the intended basis for contract value and commitments?
+
+---
+
+# Phase 1 demo mode, demo polish and the client delivery document
+
+Nothing below has been run. This section covers: the single demo switch (hides everything outside Project Financial
+Control), report defaults and client wording, `DEMO.md`, `utils/demo_inputs.py`, and the client document
+(`utils/delivery_doc.py` + `docs/PROJECT_FINANCIAL_CONTROL_DELIVERY.md`). It changes the WP8 behaviour "existing
+dashboards and the workspace are extended" **only while demo mode is on** (default); with demo mode off, WP8 applies as
+described above.
+
+## What the switch does (Culinova Settings > "Phase 1 demo: show only Project Financial Control", `demo_mode`, default on)
+
+One state, read through `utils/common.py: is_demo_mode()` (raw Singles row; missing row = on; `is_alerts_enabled()`:
+missing row = off). `setup/demo_mode.py: apply()` is idempotent and is called from `after_migrate` (step order: custom
+fields, roles, dashboards, demo_mode) and from the Settings `on_update` when the value changed (System Manager only).
+- Reports: Budget vs Actual vs Forecast, Cash Forecast 13 Week, Weekly Cash Position, Project Tagging Coverage get
+  `disabled = 1` (set back to 0 when demo mode is off). Nothing is deleted.
+- Workspace **Culinova Finance** is rebuilt with only Phase 1: 4 groups (Overview; Receivables and Payables; Costs and
+  Commitments; Cash Flow and Funding), the Phase 1 number cards and chart, the dashboard, and the shortcut
+  "Requirements vs Delivery (PDF)". No Financial Plan, Cash Forecast Adjustment, Budget, 13-week or Settings link.
+  Block ids start with "dm" so the rebuild can tell a demo layout from a full one.
+- Dashboards Executive Financial, Project Financial Performance, Company Cash Flow, their charts and their number cards
+  are DELETED in demo mode (dashboards first, then charts, then cards) and recreated by `setup/dashboards.py` when demo
+  mode is turned off. One dashboard remains: **Project Financial Control**, with 11 cards (Contract Value, Invoiced
+  Revenue, Cash Collected, Receivables Due, Receivables Overdue, Payables Due, Payables Overdue, Open PO Commitments,
+  Estimated Final Profit, Peak Funding Need, Company Cash) and the chart "Contract vs Estimated Final Cost".
+- Alerts: `run_daily_alerts` returns at once unless `enable_alerts` is ticked and demo mode is off; "Send Test Alerts"
+  throws while demo mode is on. Funding Gap ignores the "13 Weeks" basis while demo mode is on.
+- Settings form: tagging, overhead, 13-week forecast and alert sections are hidden while demo mode is on (`depends_on`).
+- Every step in `apply()` is in try/except with `frappe.log_error` (title starts "Culinova") and adds a warning to the
+  message shown after saving the Settings.
+
+## 10-minute pre-demo test (in this order)
+
+1. **Deploy** (see "Deploy and order of testing" above), then Error Log: search "Culinova". Expect none. Anything found:
+   read it first.
+2. **Culinova Settings** (search bar): demo box ticked; later-phase sections hidden; Credit Facility Limit and Default
+   Supplier Payment Days visible. Do not change the box now.
+3. **Workspace Culinova Finance**: 4 groups, 7 reports, number cards, chart, dashboard shortcut and the PDF shortcut. No
+   link to Financial Plan, Cash Forecast Adjustment, Budget, Weekly Cash, 13 Week, Settings. Sidebar: no other
+   Culinova workspace.
+4. **Report list** (Report list, search "Project", then the four later reports): later reports show Disabled.
+5. **Dashboard "Project Financial Control"**: 11 cards and one chart, and no other Culinova dashboard in the
+   dashboard dropdown. Cards without data show 0, not an error. Check one card (Company Cash) against the Balance Sheet.
+6. **Project Financial Control** with default filters (As At today, Status Open, View Summary): opens without error;
+   column labels are the 24 client names; the message reads as plain language. Select a project: tiles appear. Pick a
+   project with no Sales Orders: Margin is empty, Margin Note says "No contract value", no error. Try the other two views.
+7. **Project Receivables** and **Project Payables**, Summary and Detail: total over all rows (including Unassigned)
+   against Accounts Receivable / Accounts Payable. Note the difference and where it comes from (unallocated payments,
+   journals, zero-net invoices).
+8. **Commitments and Unpaid POs**, **Project Cash Flow**, **Project Cash Flow Forecast** (From = start of the fiscal
+   year), **Funding Gap and Cash Allocation** (Basis offers Project Life only and the filter is hidden): each opens
+   without error; Cash Flow Forecast Net = actual in - actual out + forecast in - forecast out on one row; Cumulative is
+   the running total.
+9. **Project form**: enter a Cost to Complete line (category required) and a Cash Schedule line, save, refresh Project
+   Financial Control: Cost to Complete, Estimated Final Cost, Expected Final Profit, Margin, Expected Future
+   Collections/Payments move. As a user without the allowed roles the save must fail with a clear message.
+10. **PDF shortcut** "Requirements vs Delivery (PDF)": a PDF opens: title page, one-page summary of 24 rows, then one
+    block per item, then rules and the points to confirm. A user without Accounts Manager/Projects Manager/System
+    Manager gets a permission error. Compare the status and wording with `docs/PROJECT_FINANCIAL_CONTROL_DELIVERY.md`.
+11. **Switch test (do it on a test site, not before the client)**: untick the demo box and save: a message lists the
+    reports enabled again and the dashboards recreated; reload; the full workspace and the other dashboards are back.
+    Tick it again and save: Phase 1 only. Run `bench migrate` once more and check the setting held.
+
+## Verified from the v15 source this round (read, not run)
+
+- A Single doctype stores a row only for fields that were saved, and `get_single_value` returns 0 for a Check that was
+  never stored. That is why `is_demo_mode()` reads the raw rows and treats a missing row as ON.
+- Standard reports are re-imported at migrate only when the JSON's `modified` is newer, so `Report.disabled` set by
+  `set_report_state` survives a migrate (the JSON files were not changed).
+- A Workspace's `hide_custom` hides the automatic "Custom Documents / Custom Reports" cards; public workspace saves need
+  Workspace Manager, so `save_workspace` uses `ignore_permissions` and `ignore_validate`.
+- A Custom Number Card's visibility for users who are not System Manager follows read permission on its `document_type`
+  (kept as GL Entry). This closes the earlier "custom card `document_type`" VERIFY.
+- A Dashboard Chart cannot be deleted while a Dashboard still lists it, and a Number Card likewise: hence the deletion
+  order dashboards, charts, cards.
+- `frappe.local.response` with `filename`, `filecontent` and `type = "pdf"` is how a whitelisted method returns a PDF;
+  `frappe.utils.pdf.get_pdf(html, options)` is the call used.
+
+## VERIFY (not confirmed in the v15 source, or only visible on a live site)
+
+- Workspace `content` JSON built by `save_workspace`/`build_demo_workspace` (blocks `header`, `card`, `number_card`,
+  `chart`, `shortcut`, `spacer`, ids, columns): it renders as intended only if it matches what the v15 workspace page
+  reads. Check visually (test 3). If a block is blank, compare with the content of a workspace saved from the UI.
+- Funding Gap `onload`: `report.get_filter("basis", false)`, then `df.options`, `refresh()`, `set_value()` and
+  `report.toggle_filter_display("basis", true)`. Cosmetic: the server already ignores "13 Weeks" in demo mode.
+- `erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), true)[1]` as the From default of Project Cash Flow and
+  Project Cash Flow Forecast (the same pattern the standard accounts reports use). If the site has no fiscal year
+  covering today, it may show an error dialog instead of falling back to the calendar year start.
+- `frappe.db.set_single_value` and `frappe.clear_cache()` called while a Settings save is in progress (`on_update`
+  and `apply()`).
+- Report-type Dashboard Chart filters: how `filters_json` / `dynamic_filters_json` are evaluated for the chart
+  "Contract vs Estimated Final Cost" (filter Status = Open). If the chart is empty, set the filter by hand on the chart.
+- `frappe.has_permission("Project", "write", doc=..., throw=True)` argument name (used in `utils/demo_inputs.py`; same
+  item as WP3).
+- PDF: the wkhtmltopdf `footer-center` / `footer-font-size` options ("Page n of m") need a wkhtmltopdf build with patched
+  Qt; without it the option is ignored and the page has no number. A server without wkhtmltopdf cannot make the PDF at all
+  (the error is logged as "Culinova: delivery document PDF"; use the Markdown copy). Old WebKit: the document uses plain
+  tables and no flexbox/grid on purpose. Whether the table header repeats on every page and the 24-row summary fits one
+  A4 page cannot be known until it is rendered: check test 10.
+- The workspace URL shortcut opens `/api/method/culinova.utils.delivery_doc.download` in the same tab (Ctrl+click for a
+  new tab); whether the browser shows the PDF inline or downloads it depends on the browser.
+- Dashboard chart "Contract vs Estimated Final Cost" lists every Open project: crowded when there are many.
+- The plain-language formulas in the reports and in the delivery document were written from the code; read them against
+  the code once more (the delivery items are in `utils/delivery_doc.py`, `ITEMS`). No figure has been compared with the
+  client's data.
+- Still open from the earlier sections above: Including Tax gross-up, `DATEDIFF`/`ADDDATE` on MariaDB, return invoices
+  carrying negative outstanding, PO `per_billed` used at header level, `frappe.make_property_setter` call shape,
+  PO `advance_paid` not netted, workspace shortcut child field names.
+
+## Keeping the delivery document in step
+
+`docs/PROJECT_FINANCIAL_CONTROL_DELIVERY.md` was transcribed by hand from `build_markdown()` because nothing was run.
+After any change to `ITEMS`, `RULES` or `CONFIRM_POINTS` in `utils/delivery_doc.py`, regenerate it on a machine with
+the app installed:
+
+```
+bench --site <site> execute culinova.utils.delivery_doc.write_markdown
+```
+
+and review the diff: it should be empty if the hand copy was exact. Check every item name appears in both outputs.
+
+## Sample inputs for the demo (optional)
+
+`utils/demo_inputs.py` adds or removes clearly marked sample Cost to Complete and Cash Schedule lines on ONE project
+(System Manager only, never automatic). See `DEMO.md` section 3. Remove them after the demo.

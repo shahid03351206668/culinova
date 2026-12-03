@@ -10,7 +10,7 @@ frappe.query_reports["Commitments and Unpaid POs"] = {
 		},
 		{
 			fieldname: "as_of",
-			label: __("As Of"),
+			label: __("As At"),
 			fieldtype: "Date",
 			default: frappe.datetime.get_today(),
 			reqd: 1,

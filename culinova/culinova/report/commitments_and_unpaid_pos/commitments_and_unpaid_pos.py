@@ -16,7 +16,7 @@ from culinova.utils.project_financials import get_payables_ageing, get_po_commit
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	if not filters.company or not filters.as_of:
-		frappe.throw(_("Company and As Of are required"))
+		frappe.throw(_("Company and As At are required"))
 
 	currency = company_currency(filters.company)
 	merged = {}
@@ -59,14 +59,30 @@ def execute(filters=None):
 		data = [d for d in data if d["project"] == filters.project]
 	data.sort(key=lambda d: (d["open_commitment"] + d["billed_not_paid"]), reverse=True)
 
-	return _columns(), data, _message(), _chart(data)
+	return _columns(), data, _message(filters.as_of), _chart(data)
 
 
-def _message():
-	return _(
-		"Open commitment = PO item amount less billed amount. Received-not-billed = received qty x rate less billed. "
-		"Billed-not-paid = outstanding Purchase Invoices (current balance), aged by days past due date."
-	)
+def _message(as_of):
+	"""Plain-language formulas shown above the table (rendered as HTML by the report page)."""
+	lines = [
+		_("<b>Commitments and Unpaid POs</b> as at {0}, by project and supplier.").format(as_of),
+		_(
+			"Open PO Commitments = value of each purchase order line less the amount already invoiced on that line "
+			"(never below zero). Only submitted orders dated up to {0} are counted; closed and cancelled orders are "
+			"left out."
+		).format(as_of),
+		_("PO Total = value of those order lines. Invoiced = the amount invoiced on them so far."),
+		_("Received Not Invoiced = quantity received x rate, less the amount invoiced (goods received but no invoice yet)."),
+		_(
+			"Supplier Invoiced Outstanding = unpaid supplier invoices today (including tax), aged by days past the due "
+			"date: not overdue or up to 30 days, 31-60, 61-90 and over 90 days."
+		),
+		_(
+			"A supplier invoice that covers several projects appears under 'Mixed' here; the Project Payables report "
+			"splits it by project."
+		),
+	]
+	return "<br>".join(lines)
 
 
 def _columns():
@@ -76,14 +92,14 @@ def _columns():
 		{"fieldname": "supplier", "label": _("Supplier"), "fieldtype": "Link", "options": "Supplier", "width": 170},
 		{"fieldname": "supplier_group", "label": _("Supplier Group"), "fieldtype": "Link", "options": "Supplier Group", "width": 130},
 		{"fieldname": "po_total", "label": _("PO Total"), **cur},
-		{"fieldname": "billed", "label": _("Billed"), **cur},
-		{"fieldname": "open_commitment", "label": _("Open Commitment"), **cur},
-		{"fieldname": "received_not_billed", "label": _("Received Not Billed"), **cur},
-		{"fieldname": "billed_not_paid", "label": _("Billed Not Paid"), **cur},
-		{"fieldname": "b0", "label": _("0-30"), **cur},
-		{"fieldname": "b1", "label": _("31-60"), **cur},
-		{"fieldname": "b2", "label": _("61-90"), **cur},
-		{"fieldname": "b3", "label": _("90+"), **cur},
+		{"fieldname": "billed", "label": _("Invoiced"), **cur},
+		{"fieldname": "open_commitment", "label": _("Open PO Commitments"), **cur},
+		{"fieldname": "received_not_billed", "label": _("Received Not Invoiced"), **cur},
+		{"fieldname": "billed_not_paid", "label": _("Supplier Invoiced Outstanding"), **cur},
+		{"fieldname": "b0", "label": _("Not Overdue or Up to 30 Days Overdue"), **cur},
+		{"fieldname": "b1", "label": _("31-60 Days Overdue"), **cur},
+		{"fieldname": "b2", "label": _("61-90 Days Overdue"), **cur},
+		{"fieldname": "b3", "label": _("Over 90 Days Overdue"), **cur},
 		{"fieldname": "currency", "label": _("Currency"), "fieldtype": "Link", "options": "Currency", "hidden": 1},
 	]
 
@@ -101,8 +117,8 @@ def _chart(data):
 		"data": {
 			"labels": [k for k, _v in top],
 			"datasets": [
-				{"name": _("Open Commitment"), "values": [v[0] for _k, v in top]},
-				{"name": _("Billed Not Paid"), "values": [v[1] for _k, v in top]},
+				{"name": _("Open PO Commitments"), "values": [v[0] for _k, v in top]},
+				{"name": _("Supplier Invoiced Outstanding"), "values": [v[1] for _k, v in top]},
 			],
 		},
 		"type": "bar",

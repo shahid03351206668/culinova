@@ -3,15 +3,26 @@
 Why this is code and not JSON in the app folders: frappe only syncs number_card / dashboard_chart / dashboard
 folders for the frappe app itself (frappe/model/sync.py), so such files in this app would be ignored.
 
-Rules: cards and charts are created when missing and refreshed when present. Dashboards and the Workspace are
-created when missing; when they already exist they are only EXTENDED (missing cards, charts, shortcuts are added,
-nothing is removed or reordered), so edits made by users are kept. Every record is handled in its own try/except,
-so one bad record never stops the rest and never breaks `bench migrate` (errors go to the Error Log).
+Demo mode (Culinova Settings > "Phase 1 demo: show only Project Financial Control", on by default):
+  * only the Phase 1 cards, chart and dashboard (PHASE1_*) are created, and the workspace is built by
+    culinova.setup.demo_mode.build_demo_workspace (Phase 1 content only);
+  * with demo mode off everything below is created, and a workspace that still has the demo layout is rebuilt in full.
+Nothing is removed from this file: the later-phase definitions stay here and come back when demo mode is turned off.
+(Removing the later-phase records from a site while demo mode is on is done by culinova.setup.demo_mode.)
+
+Rules: cards and charts are created when missing and refreshed when present. Dashboards are created when missing;
+when they already exist they are only EXTENDED (missing cards and charts are added, nothing is removed or
+reordered), so edits made by users are kept. The same holds for the Workspace outside demo mode. Every record is
+handled in its own try/except, so one bad record never stops the rest and never breaks `bench migrate` (errors go to
+the Error Log).
 """
 
 import json
 
 import frappe
+from frappe.utils import cint
+
+from culinova.utils.common import is_demo_mode
 
 CARD_METHOD = "culinova.utils.cards."
 
@@ -44,6 +55,12 @@ COMPANY_DATES = json.dumps(
 	{
 		"company": 'frappe.defaults.get_user_default("Company")',
 		"from_date": "frappe.datetime.year_start()",
+		"to_date": "frappe.datetime.get_today()",
+	}
+)
+COMPANY_AS_AT = json.dumps(
+	{
+		"company": 'frappe.defaults.get_user_default("Company")',
 		"to_date": "frappe.datetime.get_today()",
 	}
 )
@@ -105,7 +122,34 @@ CHARTS = [
 		{"basis": "Project Life"},
 		COMPANY,
 	),
+	# Phase 1 demo chart: contract value against estimated final cost, one bar pair per open project
+	(
+		"Contract vs Estimated Final Cost",
+		"Project Financial Control",
+		"project",
+		["contract_value", "estimated_final_cost"],
+		"Bar",
+		{"status": "Open"},
+		COMPANY_AS_AT,
+	),
 ]
+
+# Phase 1 (Project Financial Control) dashboard content: the only items kept while demo mode is on.
+PHASE1_CARDS = [
+	"Contract Value",
+	"Invoiced Revenue",
+	"Cash Collected",
+	"Receivables Due",
+	"Receivables Overdue",
+	"Payables Due",
+	"Payables Overdue",
+	"Open PO Commitments",
+	"Estimated Final Profit",
+	"Peak Funding Need",
+	"Company Cash",
+]
+PHASE1_CHARTS = ["Contract vs Estimated Final Cost"]
+PHASE1_DASHBOARDS = ["Project Financial Control"]
 
 PROJECT_CARDS = [
 	"Contract Value",
@@ -122,6 +166,10 @@ PROJECT_CARDS = [
 ]
 
 DASHBOARDS = {
+	"Project Financial Control": {
+		"cards": PHASE1_CARDS,
+		"charts": PHASE1_CHARTS,
+	},
 	"Executive Financial": {
 		"cards": [c[0] for c in NUMBER_CARDS],
 		"charts": [
@@ -171,13 +219,20 @@ SETUP_DOCTYPES = ("Culinova Settings", "Cash Forecast Adjustment", "Financial Pl
 
 WORKSPACE = "Culinova Finance"
 
+# Link to the client delivery document (see culinova.utils.delivery_doc.download).
+DELIVERY_LABEL = "Requirements vs Delivery (PDF)"
+DELIVERY_URL = "/api/method/culinova.utils.delivery_doc.download"
+
+DEMO_BLOCK_PREFIX = "dm"  # block ids of the demo layout start with this, so it can be recognised later
+
 
 def run():
+	demo = is_demo_mode()
 	for name, fn in (
-		("number cards", _number_cards),
-		("dashboard charts", _charts),
-		("dashboards", _dashboards),
-		("workspace", _workspace),
+		("number cards", lambda: _number_cards(demo)),
+		("dashboard charts", lambda: _charts(demo)),
+		("dashboards", lambda: _dashboards(demo)),
+		("workspace", lambda: _workspace(demo)),
 	):
 		try:
 			fn()
@@ -195,8 +250,10 @@ def _guard(title, fn):
 # --------------------------------------------------------------------------- number cards
 
 
-def _number_cards():
+def _number_cards(demo=False):
 	for label, method in NUMBER_CARDS:
+		if demo and label not in PHASE1_CARDS:
+			continue
 		_guard(f"Number Card {label}", lambda label=label, method=method: _upsert_card(label, method))
 
 
@@ -205,7 +262,9 @@ def _upsert_card(label, method):
 		"label": label,
 		"type": "Custom",
 		"method": CARD_METHOD + method,
-		"document_type": "GL Entry",  # VERIFY: shown for Custom cards; used for permission/route context
+		# Verified (number_card.py, version-15): for a Custom card, users other than System Manager see it only if
+		# they can read this DocType. GL Entry suits Accounts Managers.
+		"document_type": "GL Entry",
 		"is_public": 1,
 		"show_percentage_stats": 0,
 	}
@@ -218,11 +277,26 @@ def _upsert_card(label, method):
 		frappe.get_doc({"doctype": "Number Card", **values}).insert(ignore_permissions=True)
 
 
+def _card_rows(labels):
+	"""[(name, label)] of the Number Cards that exist for the given labels.
+
+	The name equals the label unless a duplicate forced a suffix, so the real name is looked up.
+	"""
+	rows = []
+	for label in labels:
+		name = frappe.db.get_value("Number Card", {"label": label}, "name")
+		if name:
+			rows.append((name, label))
+	return rows
+
+
 # --------------------------------------------------------------------------- charts
 
 
-def _charts():
+def _charts(demo=False):
 	for chart in CHARTS:
+		if demo and chart[0] not in PHASE1_CHARTS:
+			continue
 		_guard(f"Dashboard Chart {chart[0]}", lambda chart=chart: _upsert_chart(*chart))
 
 
@@ -259,14 +333,15 @@ def _upsert_chart(name, report, x_field, y_fields, chart_type, filters, dynamic_
 # --------------------------------------------------------------------------- dashboards
 
 
-def _dashboards():
+def _dashboards(demo=False):
 	for name, spec in DASHBOARDS.items():
+		if demo and name not in PHASE1_DASHBOARDS:
+			continue
 		_guard(f"Dashboard {name}", lambda name=name, spec=spec: _ensure_dashboard(name, spec))
 
 
 def _ensure_dashboard(name, spec):
-	cards = [frappe.db.get_value("Number Card", {"label": label}, "name") for label in spec["cards"]]
-	cards = [c for c in cards if c]
+	cards = [row[0] for row in _card_rows(spec["cards"])]
 	charts = [c for c in spec["charts"] if frappe.db.exists("Dashboard Chart", c)]
 
 	if not frappe.db.exists("Dashboard", name):
@@ -302,29 +377,8 @@ def _ensure_dashboard(name, spec):
 # --------------------------------------------------------------------------- workspace
 
 
-def _workspace():
-	card_labels = [label for label, _m in NUMBER_CARDS if frappe.db.exists("Number Card", {"label": label})]
-	chart_names = [c[0] for c in CHARTS if frappe.db.exists("Dashboard Chart", c[0])]
-	dashboards = [d for d in DASHBOARDS if frappe.db.exists("Dashboard", d)]
-	reports = [(r, ref) for r, ref in REPORTS if frappe.db.exists("Report", r)]
-	setup = [d for d in SETUP_DOCTYPES if frappe.db.exists("DocType", d)]
-
-	shortcuts = []
-	for d in dashboards:
-		shortcuts.append({"type": "Dashboard", "label": d, "link_to": d, "doc_view": ""})
-	for r, ref in reports:
-		shortcuts.append({"type": "Report", "label": r, "link_to": r, "doc_view": "", "report_ref_doctype": ref})
-	for d in setup:
-		shortcuts.append({"type": "DocType", "label": d, "link_to": d, "doc_view": "" if d == "Culinova Settings" else "List"})
-
-	if frappe.db.exists("Workspace", WORKSPACE):
-		_extend_workspace(card_labels, chart_names, shortcuts)
-	else:
-		_create_workspace(card_labels, chart_names, dashboards, reports, setup, shortcuts)
-
-
-class _Blocks:
-	"""Builds the Workspace `content` block list (header / chart / number_card / shortcut / spacer)."""
+class Blocks:
+	"""Builds the Workspace `content` block list (header / chart / number_card / shortcut / card / spacer)."""
 
 	def __init__(self, existing=None, prefix="cv"):
 		self.blocks = list(existing or [])
@@ -339,14 +393,94 @@ class _Blocks:
 		self.add("header", {"text": f'<span class="h4"><b>{text}</b></span>', "col": 12})
 
 
-def _create_workspace(card_labels, chart_names, dashboards, reports, setup, shortcuts):
+_Blocks = Blocks  # old name, kept for anything that still imports it
+
+
+def workspace_roles():
+	return [{"role": "Accounts Manager"}, {"role": "System Manager"}, {"role": "Projects Manager"}]
+
+
+def save_workspace(layout):
+	"""Create the Culinova Finance workspace, or replace its content and widgets in place.
+
+	An existing workspace keeps its name, position and owner; only the content and the widget tables are replaced.
+	layout = {blocks, hide_custom, charts, number_cards, shortcuts, links, roles}.
+
+	validate() is skipped on purpose (flags.ignore_validate): Workspace.validate (frappe, version-15) refuses a
+	public workspace to anyone without the Workspace Manager role unless the site is migrating, and this runs when a
+	System Manager saves the demo setting. It also only fills report_ref_doctype, which is set below.
+	"""
+	if frappe.db.exists("Workspace", WORKSPACE):
+		doc = frappe.get_doc("Workspace", WORKSPACE)
+	else:
+		doc = frappe.new_doc("Workspace")
+		doc.update({"label": WORKSPACE, "title": WORKSPACE, "public": 1, "is_hidden": 0})
+
+	doc.content = json.dumps(layout["blocks"])
+	doc.hide_custom = cint(layout.get("hide_custom"))
+	for table in ("charts", "number_cards", "shortcuts", "links", "roles"):
+		doc.set(table, [])
+		for row in layout.get(table) or []:
+			doc.append(table, row)
+
+	doc.flags.ignore_permissions = True
+	doc.flags.ignore_validate = True
+	if doc.is_new():
+		doc.insert()
+	else:
+		doc.save()
+
+
+def is_demo_layout(doc):
+	"""True if the workspace content was built by the demo layout (block ids start with DEMO_BLOCK_PREFIX)."""
+	try:
+		blocks = json.loads(doc.content or "[]")
+	except Exception:
+		return False
+	return any(str(b.get("id", "")).startswith(DEMO_BLOCK_PREFIX) for b in blocks if isinstance(b, dict))
+
+
+def _workspace(demo=False):
+	if demo:
+		from culinova.setup.demo_mode import build_demo_workspace
+
+		build_demo_workspace()
+		return
+
+	card_rows = _card_rows([label for label, _m in NUMBER_CARDS])
+	chart_names = [c[0] for c in CHARTS if frappe.db.exists("Dashboard Chart", c[0])]
+	dashboards = [d for d in DASHBOARDS if frappe.db.exists("Dashboard", d)]
+	reports = [(r, ref) for r, ref in REPORTS if frappe.db.exists("Report", r)]
+	setup = [d for d in SETUP_DOCTYPES if frappe.db.exists("DocType", d)]
+
+	if frappe.db.exists("Workspace", WORKSPACE) and not is_demo_layout(frappe.get_doc("Workspace", WORKSPACE)):
+		_extend_workspace(card_rows, chart_names, _shortcut_rows(dashboards, reports, setup))
+	else:
+		# New workspace, or one that still has the demo layout (demo mode was just turned off): build in full.
+		save_workspace(_full_layout(card_rows, chart_names, dashboards, reports, setup))
+
+
+def _shortcut_rows(dashboards, reports, setup):
+	"""Workspace Shortcut rows: dashboards, reports, setup doctypes and the delivery document link."""
+	shortcuts = []
+	for d in dashboards:
+		shortcuts.append({"type": "Dashboard", "label": d, "link_to": d, "doc_view": ""})
+	for r, ref in reports:
+		shortcuts.append({"type": "Report", "label": r, "link_to": r, "doc_view": "", "report_ref_doctype": ref})
+	for d in setup:
+		shortcuts.append({"type": "DocType", "label": d, "link_to": d, "doc_view": "" if d == "Culinova Settings" else "List"})
+	shortcuts.append({"type": "URL", "label": DELIVERY_LABEL, "url": DELIVERY_URL})
+	return shortcuts
+
+
+def _full_layout(card_rows, chart_names, dashboards, reports, setup):
 	"""Layout follows erpnext/accounts/workspace/accounting/accounting.json (v15): content is a JSON string of
 	blocks, with matching charts, number_cards and shortcuts child rows."""
-	b = _Blocks()
-	if card_labels:
+	b = Blocks()
+	if card_rows:
 		b.header("Key Figures")
-		for label in card_labels:
-			b.add("number_card", {"number_card_name": label, "col": 3})
+		for name, _label in card_rows:
+			b.add("number_card", {"number_card_name": name, "col": 3})
 		b.add("spacer", {"col": 12})
 	if chart_names:
 		b.header("Charts")
@@ -363,53 +497,50 @@ def _create_workspace(card_labels, chart_names, dashboards, reports, setup, shor
 	b.header("Setup")
 	for d in setup:
 		b.add("shortcut", {"shortcut_name": d, "col": 3})
+	b.header("Documents")
+	b.add("shortcut", {"shortcut_name": DELIVERY_LABEL, "col": 3})
 
-	frappe.get_doc(
-		{
-			"doctype": "Workspace",
-			"label": WORKSPACE,
-			"title": WORKSPACE,
-			"public": 1,
-			"is_hidden": 0,
-			"content": json.dumps(b.blocks),
-			"charts": [{"chart_name": c, "label": c} for c in chart_names],
-			"number_cards": [{"number_card_name": label, "label": label} for label in card_labels],
-			"shortcuts": shortcuts,
-			"roles": [{"role": "Accounts Manager"}, {"role": "System Manager"}, {"role": "Projects Manager"}],
-		}
-	).insert(ignore_permissions=True)
+	return {
+		"blocks": b.blocks,
+		"hide_custom": 0,
+		"charts": [{"chart_name": c, "label": c} for c in chart_names],
+		"number_cards": [{"number_card_name": name, "label": label} for name, label in card_rows],
+		"shortcuts": _shortcut_rows(dashboards, reports, setup),
+		"links": [],
+		"roles": workspace_roles(),
+	}
 
 
-def _extend_workspace(card_labels, chart_names, shortcuts):
+def _extend_workspace(card_rows, chart_names, shortcuts):
 	"""Add the cards, charts and shortcuts that are not yet on the existing workspace."""
 	doc = frappe.get_doc("Workspace", WORKSPACE)
 	have_cards = {r.number_card_name for r in doc.get("number_cards") or []}
 	have_charts = {r.chart_name for r in doc.get("charts") or []}
-	have_shortcuts = {(r.type, r.link_to) for r in doc.get("shortcuts") or []}
+	have_shortcuts = {(r.type, r.link_to or r.url) for r in doc.get("shortcuts") or []}
 
-	new_cards = [c for c in card_labels if c not in have_cards]
+	new_cards = [(n, label) for n, label in card_rows if n not in have_cards]
 	new_charts = [c for c in chart_names if c not in have_charts]
-	new_shortcuts = [s for s in shortcuts if (s["type"], s["link_to"]) not in have_shortcuts]
+	new_shortcuts = [s for s in shortcuts if (s["type"], s.get("link_to") or s.get("url")) not in have_shortcuts]
 	if not (new_cards or new_charts or new_shortcuts):
 		return
 
-	for label in new_cards:
-		doc.append("number_cards", {"number_card_name": label, "label": label})
+	for name, label in new_cards:
+		doc.append("number_cards", {"number_card_name": name, "label": label})
 	for c in new_charts:
 		doc.append("charts", {"chart_name": c, "label": c})
 	for s in new_shortcuts:
-		doc.append("shortcuts", s)
+		doc.append("shortcuts", dict(s))
 
 	try:
 		existing = json.loads(doc.content or "[]")
 	except Exception:
 		existing = None
 	if existing is not None:
-		b = _Blocks(existing, prefix="cx")
+		b = Blocks(existing, prefix="cx")
 		if new_cards:
 			b.header("New Key Figures")
-			for label in new_cards:
-				b.add("number_card", {"number_card_name": label, "col": 3})
+			for name, _label in new_cards:
+				b.add("number_card", {"number_card_name": name, "col": 3})
 		if new_charts:
 			b.header("New Charts")
 			for c in new_charts:
@@ -419,4 +550,6 @@ def _extend_workspace(card_labels, chart_names, shortcuts):
 			for s in new_shortcuts:
 				b.add("shortcut", {"shortcut_name": s["label"], "col": 3})
 		doc.content = json.dumps(b.blocks)
-	doc.save(ignore_permissions=True)
+	doc.flags.ignore_permissions = True
+	doc.flags.ignore_validate = True  # see save_workspace
+	doc.save()
