@@ -270,6 +270,53 @@
 	font-variant-numeric: tabular-nums;
 }
 
+/* rows that open to show their children (the payment terms), small and tucked under the row */
+.pfc-table .pfc-toggle {
+	width: 1%;
+	padding-right: 0;
+}
+
+.pfc-toggle-btn {
+	padding: 0 2px;
+	color: var(--text-muted);
+	background: none;
+	border: 0;
+	cursor: pointer;
+}
+
+.pfc-toggle-btn:hover {
+	color: var(--text-color);
+}
+
+.pfc-parent:not(.pfc-collapsed) > td {
+	border-bottom: 0;
+}
+
+.pfc-parent.pfc-collapsed + .pfc-children {
+	display: none;
+}
+
+.pfc-table .pfc-children:hover {
+	background: none;
+}
+
+.pfc-table .pfc-children > td {
+	padding: 0 12px 8px 0;
+}
+
+.pfc-table .pfc-sub {
+	width: auto;
+	font-size: 11px;
+}
+
+.pfc-table .pfc-sub th,
+.pfc-table .pfc-sub td {
+	position: static;
+	padding: 2px 12px;
+	background: none;
+	border-bottom: 0;
+}
+
 .pfc-table .pfc-idx {
 	width: 1%;
 	color: var(--text-muted);

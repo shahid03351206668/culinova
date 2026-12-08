@@ -168,6 +168,7 @@ culinova.ProjectFinancialControl = class {
 					<div class="pfc-empty text-muted text-center">${__("Select a card above to see its records here")}</div>
 				</div>
 			</div>`).appendTo(this.$body);
+		this.$panel.on("click", ".pfc-toggle-btn", (e) => this.toggle_children(e));
 	}
 
 	// ignores answers that a newer request of the same kind has overtaken
@@ -237,8 +238,7 @@ culinova.ProjectFinancialControl = class {
 			.finally(() => $body.removeClass("pfc-loading"));
 	}
 
-	// the card's own table, then any extra tables it carries (each under its own title)
-	detail_html({ columns, rows, summary = [], more = [] }) {
+	detail_html({ columns, rows, summary = [], child_columns }) {
 		const chips = summary
 			.map(
 				([label, value, type]) => `
@@ -249,36 +249,64 @@ culinova.ProjectFinancialControl = class {
 			)
 			.join("");
 
-		return (
-			`<div class="pfc-chips">${chips}</div>${this.table_html(columns, rows)}` +
-			more.map((t) => `<div class="pfc-subtitle">${this.esc(t.title)}</div>${this.table_html(t.columns, t.rows)}`).join("")
-		);
+		return `<div class="pfc-chips">${chips}</div>${this.table_html(columns, rows, child_columns)}`;
 	}
 
-	table_html(columns, rows) {
+	// rows may carry `children` (shown small, under the row, with child_columns); those rows get a collapse toggle
+	table_html(columns, rows, child_columns) {
 		if (!rows.length) return `<div class="pfc-empty text-muted text-center">${__("No records found")}</div>`;
 
-		const cls = (value, { fieldtype }) =>
-			(["Currency", "Int", "Percent"].includes(fieldtype) ? "text-right " : "") +
-			(fieldtype === "Currency" && value < 0 ? "pfc-neg" : "");
-		const head = `<th class="pfc-idx">#</th>` + columns.map((c) => `<th class="${cls(0, c)}">${this.esc(c.label)}</th>`).join("");
+		const nested = child_columns && rows.some((r) => r.children && r.children.length);
+		const toggle = `<button class="pfc-toggle-btn" title="${__("Expand / collapse")}"><span class="pfc-chevron"></span></button>`;
 		const body = rows
-			.map(
-				(row, i) =>
-					`<tr><td class="pfc-idx">${i + 1}</td>${columns
-						.map((c) => `<td class="${cls(row[c.fieldname], c)}">${this.fmt(row[c.fieldname], c.fieldtype, c, row)}</td>`)
-						.join("")}</tr>`
-			)
+			.map((row, i) => {
+				const kids = nested && row.children && row.children.length;
+				return (
+					`<tr class="${kids ? "pfc-parent" : ""}">${nested ? `<td class="pfc-toggle">${kids ? toggle : ""}</td>` : ""}${this.cells(columns, row, i)}</tr>` +
+					(kids
+						? `<tr class="pfc-children"><td></td><td colspan="${columns.length + 1}">
+							<table class="pfc-sub"><thead>${this.head(child_columns)}</thead>
+							<tbody>${row.children.map((child, j) => `<tr>${this.cells(child_columns, child, j)}</tr>`).join("")}</tbody></table>
+						</td></tr>`
+						: "")
+				);
+			})
 			.join("");
 
 		return `
 			<div class="pfc-scroll">
-				<table class="pfc-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
+				<table class="pfc-table">
+					<thead>${this.head(columns, nested ? `<th class="pfc-toggle">${toggle}</th>` : "")}</thead>
+					<tbody>${body}</tbody>
+				</table>
 			</div>`;
+	}
+
+	head(columns, lead = "") {
+		const th = columns.map((c) => `<th class="${this.cls(0, c)}">${this.esc(c.label)}</th>`).join("");
+		return `<tr>${lead}<th class="pfc-idx">#</th>${th}</tr>`;
+	}
+
+	cells(columns, row, i) {
+		const td = columns
+			.map((c) => `<td class="${this.cls(row[c.fieldname], c)}">${this.fmt(row[c.fieldname], c.fieldtype, c, row)}</td>`)
+			.join("");
+		return `<td class="pfc-idx">${i + 1}</td>${td}`;
+	}
+
+	cls(value, { fieldtype }) {
+		return (["Currency", "Int", "Percent"].includes(fieldtype) ? "text-right " : "") + (fieldtype === "Currency" && value < 0 ? "pfc-neg" : "");
 	}
 
 	esc(text) {
 		return frappe.utils.escape_html(__(text));
+	}
+
+	// one row's toggle opens/closes that row; the one in the header opens/closes them all
+	toggle_children(e) {
+		const $head = $(e.currentTarget).closest("th");
+		const $rows = $head.length ? $head.closest("table").find("tr.pfc-parent") : $(e.currentTarget).closest("tr");
+		$rows.add($head).toggleClass("pfc-collapsed", $head.length ? !$head.hasClass("pfc-collapsed") : !$rows.hasClass("pfc-collapsed"));
 	}
 
 	fmt(value, type = "Currency", col, row) {

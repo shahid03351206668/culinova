@@ -32,6 +32,7 @@ FIELDS = {
 	"margin": ("Margin", "Percent"),
 	"age": ("Invoice Age (Days)", "Int"),
 	"overdue": ("Days Overdue", "Int"),
+	"sales_order": ("Sales Order", "Data"),
 	"term": ("Payment Term", "Data"),
 	"completion": ("Completion", "Percent"),
 	**{
@@ -101,10 +102,9 @@ def get_data(filters, card=None):
 
 	if card:
 		data = ctx.card(card)
-		for table in (data, *data.get("more", [])):  # a card may carry extra tables below its own
-			for row in table["rows"]:
-				if "project" in row:
-					row["project_name"] = ctx.project_names.get(row["project"], "")
+		for row in data["rows"]:
+			if "project" in row:
+				row["project_name"] = ctx.project_names.get(row["project"], "")
 		return {**data, "currency": ctx.currency}
 
 	cards = {}
@@ -122,7 +122,7 @@ class Ctx:
 	"""
 
 	def __init__(self, filters, detail=False):
-		self.detail = detail  # only a card's detail view builds its extra tables; the headline numbers skip them
+		self.detail = detail  # only a card's detail view builds its nested rows; the headline numbers skip them
 		self.today = today()
 		self.company = (
 			filters.get("company")
@@ -275,26 +275,26 @@ class Ctx:
 	def po_schedule(self):
 		return self._schedule("Purchase Order")
 
-	@cached_property
-	def payment_terms(self):
-		"""Every payment-schedule row of the sales orders: its title, how far its milestone is done, and its payment status.
+	def terms_by_order(self, orders):
+		"""The payment-schedule rows of these sales orders, by order: title, milestone completion and payment status.
 
 		What was actually received for an order (against the order itself or its invoices) is spread over
 		its rows in due-date order, the way `_schedule` spreads what is billed.
 		"""
-		rows = self.q("""
-			select o.name, o.project, o.customer_name as party, o.per_delivered, o.conversion_rate,
+		if not orders:
+			return {}
+
+		rows = self.q(
+			"""
+			select o.name, o.per_delivered, o.conversion_rate,
 				ps.payment_term, ps.invoice_portion, ps.payment_amount, pt.payment_term_type
 			from `tabSales Order` o
 			join `tabPayment Schedule` ps on ps.parent = o.name and ps.parenttype = 'Sales Order'
 			left join `tabPayment Term` pt on pt.name = ps.payment_term
-			where o.docstatus = 1 and o.project in %(projects)s
-				and not exists (select 1 from `tabSales Order` a where a.amended_from = o.name and a.docstatus < 2)
-			order by o.transaction_date desc, o.name, ps.due_date, ps.idx""")
-		if not rows:
-			return []
-
-		orders = tuple({r.name for r in rows})
+			where o.docstatus = 1 and o.name in %(orders)s
+			order by o.name, ps.due_date, ps.idx""",
+			orders=orders,
+		)
 		received = {
 			r.name: flt(r.amount)
 			for r in self.q(
@@ -329,19 +329,17 @@ class Ctx:
 			)
 		}
 
-		out = []
+		out = defaultdict(list)
 		for r in rows:
 			amount = flt(r.payment_amount) * flt(r.conversion_rate or 1)
 			cleared = min(received.get(r.name, 0), amount)
 			received[r.name] = received.get(r.name, 0) - cleared
 			kind = r.payment_term_type
 			status = "Paid" if cleared >= amount - 0.005 else "Partially Due" if cleared > 0 else "Not Due"
-			out.append(
+			out[r.name].append(
 				frappe._dict(
 					doctype="Sales Order",
 					name=r.name,
-					project=r.project,
-					party=r.party,
 					term=f"{round(flt(r.invoice_portion), 2):g}% {kind or r.payment_term or ''}".strip(),
 					amount=amount,
 					# only these two milestones are tracked in ERPNext; Advance and Testing have no completion
@@ -517,17 +515,32 @@ class Ctx:
 	def card_receivable_overdue(self):
 		card = self._overdue(self.receivables, "Customer")
 		if self.detail:
-			card["more"] = [
-				{
-					"title": "Sales Order Payment Terms",
-					"rows": self.payment_terms,
-					"columns": cols(
-						"project", "name", "party", "term", "amount", "completion", "status",
-						party="Customer", name="Sales Order", amount="Term Amount",
-					),
-				}
-			]
+			self._with_sales_orders(card)
 		return card
+
+	def _with_sales_orders(self, card):
+		"""Give each overdue invoice its sales order(s) and, nested under it, those orders' payment-term rows."""
+		rows = card["rows"]
+		links = (
+			self.q(
+				"""
+				select distinct parent as invoice, sales_order from `tabSales Invoice Item`
+				where docstatus = 1 and parent in %(invoices)s and ifnull(sales_order, '') != ''""",
+				invoices=tuple(r.name for r in rows),
+			)
+			if rows
+			else []
+		)
+		terms = self.terms_by_order(tuple({link.sales_order for link in links}))
+		orders = defaultdict(list)
+		for link in links:
+			orders[link.invoice].append(link.sales_order)
+
+		for r in rows:
+			r.sales_order = ", ".join(sorted(orders[r.name]))
+			r.children = [t for so in sorted(orders[r.name]) for t in terms.get(so, [])]
+		card["columns"][1:1] = cols("sales_order")  # right after the invoice
+		card["child_columns"] = cols("name", "term", "amount", "completion", "status", name="Sales Order", amount="Term Amount")
 
 	def card_receivable_upcoming(self):
 		return self._upcoming(self.receivables, self.so_schedule, "Customer")
