@@ -20,7 +20,7 @@ frappe.pages["project-financial-control"].on_page_show = function () {
 culinova.ProjectFinancialControl = class {
 	static API = "culinova.culinova.page.project_financial_control.project_financial_control.get_data";
 
-	// [key, label, unit of the count, tone ("danger" flags a positive value), value type]
+	// [key, label, unit of the count, tone ("danger" flags a positive value)]
 	static SECTIONS = [
 		[
 			__("Revenue and receivables"),
@@ -50,8 +50,7 @@ culinova.ProjectFinancialControl = class {
 			[
 				["future_payments", __("Expected future payments"), __("payments")],
 				["cost_to_complete", __("Cost to complete"), __("lines")],
-				["expected_profit", __("Expected final profit"), __("projects")],
-				["expected_margin", __("Expected final profit margin"), __("projects"), "", "Percent"],
+				["expected_profit", __("Expected final profit and margin"), __("projects")],
 			],
 		],
 		[
@@ -67,30 +66,36 @@ culinova.ProjectFinancialControl = class {
 
 	constructor(page) {
 		this.page = page;
+		this.ids = {};
 		this.meta = Object.fromEntries(
 			culinova.ProjectFinancialControl.SECTIONS.flatMap(([, cards]) => cards.map((c) => [c[0], c]))
 		);
 		this.refresh = frappe.utils.debounce(() => this.load(), 200);
+
+		this.$body = $('<div class="pfc"></div>').appendTo(this.page.main);
 		this.make_filters();
-		this.make_cards();
+		this.make_sections();
+		this.make_panel();
+		this.page.set_secondary_action(__("Refresh"), () => this.load(), "refresh");
 		this.refresh();
 	}
 
 	make_filters() {
-		const field = (fieldname, label, extra = {}) =>
-			this.page.add_field({
-				fieldname,
-				label: __(label),
-				fieldtype: "Link",
-				options: label,
-				change: () => this.refresh(),
-				...extra,
+		const $bar = $('<div class="pfc-filters"></div>').appendTo(this.$body);
+		const field = (df) =>
+			frappe.ui.form.make_control({
+				df: { fieldtype: "Link", change: () => this.refresh(), ...df },
+				parent: $('<div class="pfc-filter"></div>').appendTo($bar),
+				render_input: true,
 			});
 
 		this.filters = {
-			company: field("company", "Company", { default: frappe.defaults.get_user_default("Company"), reqd: 1 }),
-			customer: field("customer", "Customer"),
-			project: field("project", "Project", {
+			company: field({ fieldname: "company", label: __("Company"), options: "Company", reqd: 1 }),
+			customer: field({ fieldname: "customer", label: __("Customer"), options: "Customer" }),
+			project: field({
+				fieldname: "project",
+				label: __("Project"),
+				options: "Project",
 				change: () => this.reset_estimate(),
 				get_query: () => {
 					const { company, customer } = this.values();
@@ -98,9 +103,19 @@ culinova.ProjectFinancialControl = class {
 				},
 			}),
 			// added as-is to the selected project's cost to complete (and so to its final cost and profit)
-			estimate: field("estimate", "Estimated additional cost", { fieldtype: "Currency", options: "", read_only: 1 }),
+			estimate: field({
+				fieldname: "estimate",
+				label: __("Estimated additional cost"),
+				fieldtype: "Currency",
+				description: __("Added to the selected project's cost to complete"),
+				read_only: 1,
+			}),
 		};
-		this.page.set_secondary_action(__("Refresh"), () => this.load(), "refresh");
+		this.filters.company.set_value(frappe.defaults.get_user_default("Company"));
+	}
+
+	values() {
+		return Object.fromEntries(Object.entries(this.filters).map(([key, field]) => [key, field.get_value()]));
 	}
 
 	// the estimate belongs to one project: clear it when the project changes and lock it until one is picked
@@ -112,11 +127,7 @@ culinova.ProjectFinancialControl = class {
 		this.refresh();
 	}
 
-	values() {
-		return Object.fromEntries(Object.entries(this.filters).map(([key, field]) => [key, field.get_value()]));
-	}
-
-	make_cards() {
+	make_sections() {
 		const card = ([key, label, , tone = ""]) => `
 			<button class="pfc-card" data-key="${key}" data-tone="${tone}">
 				<span class="pfc-label">${label}</span>
@@ -124,59 +135,114 @@ culinova.ProjectFinancialControl = class {
 				<span class="pfc-meta">&nbsp;</span>
 			</button>`;
 
-		this.$body = $('<div class="pfc"></div>').appendTo(this.page.main);
-		this.$body.html(
+		this.$body.append(
 			culinova.ProjectFinancialControl.SECTIONS.map(
 				([title, cards]) => `
-				<div class="pfc-section">
-					<div class="pfc-title">${title}</div>
-					<div class="pfc-grid">${cards.map(card).join("")}</div>
-				</div>`
+				<section class="pfc-section">
+					<button class="pfc-section-head" aria-expanded="true">
+						<span class="pfc-chevron"></span>
+						<span class="pfc-title">${title}</span>
+						<span class="pfc-badge" title="${__("Needs attention")}"></span>
+					</button>
+					<div class="pfc-collapse"><div class="pfc-grid">${cards.map(card).join("")}</div></div>
+				</section>`
 			).join("")
 		);
-		this.$body.on("click", ".pfc-card", (e) => this.open(e.currentTarget.dataset.key));
+
+		this.$body.on("click", ".pfc-section-head", (e) => {
+			const $head = $(e.currentTarget);
+			const collapsed = $head.closest(".pfc-section").toggleClass("pfc-collapsed").hasClass("pfc-collapsed");
+			$head.attr("aria-expanded", !collapsed);
+		});
+		this.$body.on("click", ".pfc-card", (e) => this.select(e.currentTarget.dataset.key));
+	}
+
+	make_panel() {
+		this.$panel = $(`
+			<div class="pfc-panel">
+				<div class="pfc-panel-head">
+					<div>
+						<div class="pfc-panel-title">${__("Details")}</div>
+						<div class="pfc-panel-sub text-muted"></div>
+					</div>
+					<input type="search" class="form-control input-sm pfc-search" placeholder="${__("Search")}" />
+				</div>
+				<div class="pfc-panel-body">
+					<div class="pfc-empty text-muted text-center">${__("Select a card above to see its records here")}</div>
+				</div>
+			</div>`).appendTo(this.$body);
+
+		this.$panel.find(".pfc-search").hide().on(
+			"input",
+			frappe.utils.debounce((e) => {
+				const query = e.target.value.toLowerCase();
+				this.$panel.find("tbody tr").each((_, tr) => (tr.hidden = !!query && !tr.textContent.toLowerCase().includes(query)));
+			}, 150)
+		);
+	}
+
+	// ignores answers that a newer request of the same kind has overtaken
+	fetch(kind, args = {}) {
+		const id = (this.ids[kind] = (this.ids[kind] || 0) + 1);
+		return frappe
+			.xcall(culinova.ProjectFinancialControl.API, { filters: this.values(), ...args })
+			.then((data) => (id === this.ids[kind] ? data : new Promise(() => {})));
 	}
 
 	load() {
-		if (!this.values().company) return;
+		if (!this.filters.company.get_value()) return;
 
-		const request = (this.request = (this.request || 0) + 1);
 		this.$body.addClass("pfc-loading");
-		frappe
-			.xcall(culinova.ProjectFinancialControl.API, { filters: this.values() })
-			.then(({ currency, cards }) => {
-				if (request === this.request) this.paint(currency, cards);
-			})
-			.finally(() => request === this.request && this.$body.removeClass("pfc-loading"));
+		this.show_detail();
+		this.fetch("cards")
+			.then(({ currency, cards }) => this.paint(currency, cards))
+			.finally(() => this.$body.removeClass("pfc-loading"));
 	}
 
 	paint(currency, cards) {
 		this.currency = currency;
-		Object.entries(cards).forEach(([key, { value, count }]) => {
-			const [, , unit, tone, type = "Currency"] = this.meta[key];
+		Object.entries(cards).forEach(([key, { value, count, margin }]) => {
+			const [, , unit, tone] = this.meta[key];
 			const flag = value < 0 || (tone === "danger" && value > 0);
 			const $card = this.$body.find(`[data-key="${key}"]`).toggleClass("pfc-flag", flag);
+			// the profit card also carries its margin; null means there is no contract value to divide by
+			const note = margin === undefined ? "" : ` · ${this.fmt(margin, "Percent") || "—"} ${__("margin")}`;
 
-			$card
-				.find(".pfc-value")
-				.text(value == null ? "—" : type === "Currency" ? this.compact(value) : this.fmt(value, type))
-				.attr("title", type === "Currency" ? this.fmt(value) : "");
-			$card.find(".pfc-meta").text(`${flag ? "⚠ " : ""}${count} ${unit}`);
+			$card.find(".pfc-value").text(this.compact(value)).attr("title", this.fmt(value));
+			$card.find(".pfc-meta").text(`${flag ? "⚠ " : ""}${count} ${unit}${note}`);
+		});
+
+		// keep warnings visible when a section is collapsed
+		this.$body.find(".pfc-section").each((_, section) => {
+			const flagged = $(section).find(".pfc-flag").length;
+			$(section).find(".pfc-badge").text(flagged ? `⚠ ${flagged}` : "");
 		});
 	}
 
-	open(key) {
-		const dialog = new frappe.ui.Dialog({ title: this.meta[key][1], size: "extra-large" });
-		dialog.$body.html(`<div class="text-muted">${__("Loading...")}</div>`);
-		dialog.show();
+	select(key) {
+		this.active = key;
+		this.$body.find(".pfc-card").removeClass("pfc-active").filter(`[data-key="${key}"]`).addClass("pfc-active");
+		this.$panel[0].scrollIntoView({ behavior: "smooth", block: "start" });
+		this.show_detail();
+	}
 
-		frappe
-			.xcall(culinova.ProjectFinancialControl.API, { filters: this.values(), card: key })
+	show_detail() {
+		const key = this.active;
+		if (!key) return;
+
+		const [, label, unit] = this.meta[key];
+		const $body = this.$panel.find(".pfc-panel-body").addClass("pfc-loading");
+		this.$panel.find(".pfc-panel-title").text(label);
+		this.$panel.find(".pfc-panel-sub").text(__("Loading..."));
+
+		this.fetch("detail", { card: key })
 			.then((data) => {
 				this.currency = data.currency;
-				dialog.$body.html(this.detail_html(data));
+				this.$panel.find(".pfc-panel-sub").text(`${this.fmt(data.value)} · ${data.count} ${unit}`);
+				this.$panel.find(".pfc-search").val("").toggle(data.rows.length > 0);
+				$body.html(this.detail_html(data));
 			})
-			.catch(() => dialog.hide());
+			.finally(() => $body.removeClass("pfc-loading"));
 	}
 
 	detail_html({ columns, rows, summary = [] }) {
@@ -190,7 +256,7 @@ culinova.ProjectFinancialControl = class {
 				([label, value, type]) => `
 				<div class="pfc-chip">
 					<span>${esc(label)}</span>
-					<b class="${cls(value, { fieldtype: type || "Currency" })}">${this.fmt(value, type) || "&mdash;"}</b>
+					<b class="${value < 0 ? "pfc-neg" : ""}">${this.fmt(value, type) || "&mdash;"}</b>
 				</div>`
 			)
 			.join("");

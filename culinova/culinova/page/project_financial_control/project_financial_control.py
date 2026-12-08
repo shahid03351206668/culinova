@@ -89,7 +89,7 @@ def _roll(events, size=None):
 
 @frappe.whitelist()
 def get_data(filters, card=None):
-	"""Headline (value + count) of every card, or one card with its detail rows when `card` is given."""
+	"""Headline (value, count and, for the profit card, margin) of every card, or one card with its detail rows."""
 	frappe.only_for(ROLES)
 	ctx = Ctx(frappe.parse_json(filters))
 
@@ -99,7 +99,7 @@ def get_data(filters, card=None):
 	cards = {}
 	for key in CARDS:
 		c = ctx.card(key)
-		cards[key] = {"value": c["value"], "count": c["count"]}
+		cards[key] = {k: c[k] for k in ("value", "count", "margin") if k in c}
 	return {"currency": ctx.currency, "cards": cards}
 
 
@@ -489,10 +489,8 @@ class Ctx:
 				("Expected Profit", t["profit"]),
 				("Margin", t["margin"], "Percent"),
 			],
+			margin=t["margin"],
 		)
-
-	def card_expected_margin(self):
-		return {**self.card_expected_profit(), "value": self.totals["margin"]}
 
 	# -- cash ----------------------------------------------------------------
 
