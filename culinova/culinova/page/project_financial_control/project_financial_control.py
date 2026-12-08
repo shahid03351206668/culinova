@@ -289,8 +289,10 @@ class Ctx:
 		itself and against all its invoices) is spread over its rows in due-date order. `payment` is the paid
 		share of a row. `completion` is the progress of the row's milestone, from its Payment Term Type:
 		Delivery = the order's delivered share, Installation = installed qty of the ordered qty (other types
-		have none). The status is Paid (all paid); once the due date has passed Overdue (nothing paid) or
-		Partially Due; before it, Partially Paid or Not Due. Amounts are in company currency.
+		have none). The status is Paid (all paid). A row with a milestone is judged by its completion: none done =
+		Not Due; some done and nothing paid = Overdue; paid less than the done share = Partially Due; paid at
+		least the done share = Partially Paid. A row without one is judged by its due date: once passed Overdue
+		(nothing paid) or Partially Due; before it Not Due or Partially Paid. Amounts are in company currency.
 		"""
 		rows = self.q("""
 			select o.name, o.project, o.customer_name as party, o.transaction_date as date, o.per_delivered,
@@ -352,10 +354,20 @@ class Ctx:
 			kind = r.payment_term_type
 			days = date_diff(self.today, r.due_date)
 			payment = cleared / amount * 100 if amount > 0.005 else 100
-			# the status follows the payment %: 100 = Paid, 0 = Overdue / Not Due, in between = partly paid
+			# only these two milestones are tracked in ERPNext; other term types have no completion
+			completion = {"Delivery": flt(r.per_delivered), "Installation": installed.get(r.name, 0)}.get(kind)
 			if payment >= 99.9:
 				status = "Paid"
-			elif days > 0:  # the due date has passed
+			elif completion is not None:
+				# what is owed follows the milestone: nothing is due until some of it is done, then the done
+				# share must be paid (nothing paid = Overdue, less than the done share = Partially Due)
+				if completion <= 0:
+					status = "Partially Paid" if payment > 0 else "Not Due"
+				elif payment <= 0:
+					status = "Overdue"
+				else:
+					status = "Partially Due" if payment + 0.1 < completion else "Partially Paid"
+			elif days > 0:  # no milestone: by the due date
 				status = "Partially Due" if payment > 0 else "Overdue"
 			else:
 				status = "Partially Paid" if payment > 0 else "Not Due"
@@ -372,7 +384,7 @@ class Ctx:
 					outstanding=max(amount - cleared, 0),
 					overdue=days,  # negative = days until due
 					bucket=bucket(days),
-					completion={"Delivery": flt(r.per_delivered), "Installation": installed.get(r.name, 0)}.get(kind),
+					completion=completion,
 					payment=payment,
 					status=_(status),
 				)
