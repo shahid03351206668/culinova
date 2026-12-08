@@ -33,7 +33,8 @@ FIELDS = {
 	"age": ("Invoice Age (Days)", "Int"),
 	"overdue": ("Days Overdue", "Int"),
 	"term": ("Payment Term", "Data"),
-	"completion": ("Completion", "Percent"),
+	"completion": ("Completion %", "Percent"),  # delivered / installed share of the milestone
+	"payment": ("Payment %", "Percent"),  # collected share of the payment term's amount
 	**{
 		field: (label, "Currency")
 		for field, label in {
@@ -127,7 +128,7 @@ class Ctx:
 	"""
 
 	def __init__(self, filters, detail=False):
-		self.detail = detail  # a card's detail view also needs data the headline numbers don't (e.g. milestone completion)
+		self.detail = detail  # a card's detail view also needs data the headline numbers don't (e.g. installation progress)
 		self.today = today()
 		self.company = (
 			filters.get("company")
@@ -282,10 +283,14 @@ class Ctx:
 
 	@cached_property
 	def so_terms(self):
-		"""Every payment-schedule row of the open sales orders, with what is still outstanding on it.
+		"""Every payment-schedule row of the open sales orders, with its progress and payment status.
 
-		Payments are checked against the sales order: what was received for it (against the order itself or
-		its invoices) is spread over its rows in due-date order. Amounts are in company currency.
+		Payments are checked against the sales order: everything received for it (payments against the order
+		itself and against all its invoices) is spread over its rows in due-date order. `payment` is the paid
+		share of a row. `completion` is the progress of the row's milestone, from its Payment Term Type:
+		Delivery = the order's delivered share, Installation = installed qty of the ordered qty (other types
+		have none). The status is Paid (all paid); once the due date has passed Overdue (nothing paid) or
+		Partially Due; before it, Partially Paid or Not Due. Amounts are in company currency.
 		"""
 		rows = self.q("""
 			select o.name, o.project, o.customer_name as party, o.transaction_date as date, o.per_delivered,
@@ -319,19 +324,22 @@ class Ctx:
 				orders=orders,
 			)
 		}
-		installation = tuple({r.name for r in rows if r.payment_term_type == "Installation"})
+		# installation progress is only shown in the detail view
+		installation = tuple({r.name for r in rows if r.payment_term_type == "Installation"}) if self.detail else ()
 		installed = {
-			r.name: flt(r.installed) / flt(r.delivered) * 100 if flt(r.delivered) else 0
+			r.name: min(flt(r.installed) / flt(r.ordered) * 100, 100) if flt(r.ordered) else 0
 			for r in (
 				self.q(
 					"""
-					select against_sales_order as name, sum(installed_qty) as installed, sum(qty) as delivered
-					from `tabDelivery Note Item`
-					where docstatus = 1 and against_sales_order in %(orders)s
-					group by against_sales_order""",
+					select i.parent as name, sum(i.qty) as ordered,
+						(select sum(d.installed_qty) from `tabDelivery Note Item` d
+							where d.docstatus = 1 and d.against_sales_order = i.parent) as installed
+					from `tabSales Order Item` i
+					where i.parent in %(orders)s
+					group by i.parent""",
 					orders=installation,
 				)
-				if installation and self.detail  # the completion column is only shown in the detail view
+				if installation
 				else []
 			)
 		}
@@ -343,7 +351,14 @@ class Ctx:
 			received[r.name] = received.get(r.name, 0) - cleared
 			kind = r.payment_term_type
 			days = date_diff(self.today, r.due_date)
-			status = "Paid" if cleared >= amount - 0.005 else "Partially Due" if cleared > 0 else "Not Due"
+			payment = cleared / amount * 100 if amount > 0.005 else 100
+			# the status follows the payment %: 100 = Paid, 0 = Overdue / Not Due, in between = partly paid
+			if payment >= 99.9:
+				status = "Paid"
+			elif days > 0:  # the due date has passed
+				status = "Partially Due" if payment > 0 else "Overdue"
+			else:
+				status = "Partially Paid" if payment > 0 else "Not Due"
 			out.append(
 				frappe._dict(
 					doctype="Sales Order",
@@ -357,8 +372,8 @@ class Ctx:
 					outstanding=max(amount - cleared, 0),
 					overdue=days,  # negative = days until due
 					bucket=bucket(days),
-					# only these two milestones are tracked in ERPNext; Advance and Testing have no completion
 					completion={"Delivery": flt(r.per_delivered), "Installation": installed.get(r.name, 0)}.get(kind),
+					payment=payment,
 					status=_(status),
 				)
 			)
@@ -547,7 +562,7 @@ class Ctx:
 		return self._by_order(
 			lambda days: days <= 0,
 			("doctype", "name", "date", "due_date", "party", "project", "amount"),
-			("term", "due_date", "amount", "outstanding", "completion", "status"),
+			("term", "due_date", "amount", "outstanding", "completion", "payment", "status"),
 			lambda r: str(r.due_date),
 		)
 
@@ -555,7 +570,7 @@ class Ctx:
 		return self._by_order(
 			lambda days: days > 0,
 			("doctype", "name", "due_date", "party", "project", "amount", "overdue", "bucket"),
-			("term", "due_date", "amount", "outstanding", "overdue", "bucket", "completion", "status"),
+			("term", "due_date", "amount", "outstanding", "overdue", "bucket", "completion", "payment", "status"),
 			lambda r: -r.overdue,
 			aging=True,
 		)
@@ -564,7 +579,7 @@ class Ctx:
 		return self._by_order(
 			lambda days: days < 0,
 			("doctype", "name", "due_date", "party", "project", "amount"),
-			("term", "due_date", "amount", "outstanding", "completion", "status"),
+			("term", "due_date", "amount", "outstanding", "completion", "payment", "status"),
 			lambda r: str(r.due_date),
 		)
 
