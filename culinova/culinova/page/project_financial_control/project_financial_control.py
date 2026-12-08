@@ -54,9 +54,15 @@ FIELDS = {
 			"deficit": "Deficit",
 			"need": "Peak Funding Need",
 			"balance": "Net Position",
+			"outstanding": "Outstanding",
 		}.items()
 	},
 }
+
+
+def bucket(days_overdue):
+	"""The aging bucket of an amount that is this many days past due ("" when it is not past due)."""
+	return next(b for limit, b in BUCKETS if days_overdue <= limit) if days_overdue > 0 else ""
 
 
 def cols(*fields, **labels):
@@ -121,7 +127,7 @@ class Ctx:
 	"""
 
 	def __init__(self, filters, detail=False):
-		self.detail = detail  # only a card's detail view builds its nested rows; the headline numbers skip them
+		self.detail = detail  # a card's detail view also needs data the headline numbers don't (e.g. milestone completion)
 		self.today = today()
 		self.company = (
 			filters.get("company")
@@ -186,7 +192,7 @@ class Ctx:
 		for r in rows:  # amount is the outstanding balance; negative overdue = days until due
 			r.age = date_diff(self.today, r.date)
 			r.overdue = date_diff(self.today, r.due_date)
-			r.bucket = next(b for limit, b in BUCKETS if r.overdue <= limit) if r.overdue > 0 else ""
+			r.bucket = bucket(r.overdue)
 		return rows
 
 	@cached_property
@@ -274,26 +280,28 @@ class Ctx:
 	def po_schedule(self):
 		return self._schedule("Purchase Order")
 
-	def terms_by_order(self, orders):
-		"""The payment-schedule rows of these sales orders, by order: title, milestone completion and payment status.
+	@cached_property
+	def so_terms(self):
+		"""Every payment-schedule row of the open sales orders, with what is still outstanding on it.
 
-		What was actually received for an order (against the order itself or its invoices) is spread over
-		its rows in due-date order, the way `_schedule` spreads what is billed.
+		Payments are checked against the sales order: what was received for it (against the order itself or
+		its invoices) is spread over its rows in due-date order. Amounts are in company currency.
 		"""
-		if not orders:
-			return {}
-
-		rows = self.q(
-			"""
-			select o.name, o.per_delivered, o.conversion_rate,
-				ps.payment_term, ps.invoice_portion, ps.payment_amount, pt.payment_term_type
+		rows = self.q("""
+			select o.name, o.project, o.customer_name as party, o.transaction_date as date, o.per_delivered,
+				o.conversion_rate, coalesce(ps.due_date, o.delivery_date, o.transaction_date) as due_date,
+				ps.payment_term, coalesce(ps.invoice_portion, 100) as invoice_portion,
+				coalesce(ps.payment_amount, o.grand_total) as payment_amount, pt.payment_term_type
 			from `tabSales Order` o
-			join `tabPayment Schedule` ps on ps.parent = o.name and ps.parenttype = 'Sales Order'
+			left join `tabPayment Schedule` ps on ps.parent = o.name and ps.parenttype = 'Sales Order'
 			left join `tabPayment Term` pt on pt.name = ps.payment_term
-			where o.docstatus = 1 and o.name in %(orders)s
-			order by o.name, ps.due_date, ps.idx""",
-			orders=orders,
-		)
+			where o.docstatus = 1 and o.status != 'Closed' and o.project in %(projects)s
+				and not exists (select 1 from `tabSales Order` a where a.amended_from = o.name and a.docstatus < 2)
+			order by o.name, due_date, ps.idx""")
+		if not rows:
+			return []
+
+		orders = tuple({r.name for r in rows})
 		received = {
 			r.name: flt(r.amount)
 			for r in self.q(
@@ -323,30 +331,57 @@ class Ctx:
 					group by against_sales_order""",
 					orders=installation,
 				)
-				if installation
+				if installation and self.detail  # the completion column is only shown in the detail view
 				else []
 			)
 		}
 
-		out = defaultdict(list)
+		out = []
 		for r in rows:
 			amount = flt(r.payment_amount) * flt(r.conversion_rate or 1)
 			cleared = min(received.get(r.name, 0), amount)
 			received[r.name] = received.get(r.name, 0) - cleared
 			kind = r.payment_term_type
+			days = date_diff(self.today, r.due_date)
 			status = "Paid" if cleared >= amount - 0.005 else "Partially Due" if cleared > 0 else "Not Due"
-			out[r.name].append(
+			out.append(
 				frappe._dict(
 					doctype="Sales Order",
 					name=r.name,
+					project=r.project,
+					party=r.party,
+					date=r.date,
 					term=f"{round(flt(r.invoice_portion), 2):g}% {kind or r.payment_term or ''}".strip(),
+					due_date=r.due_date,
 					amount=amount,
+					outstanding=max(amount - cleared, 0),
+					overdue=days,  # negative = days until due
+					bucket=bucket(days),
 					# only these two milestones are tracked in ERPNext; Advance and Testing have no completion
 					completion={"Delivery": flt(r.per_delivered), "Installation": installed.get(r.name, 0)}.get(kind),
 					status=_(status),
 				)
 			)
 		return out
+
+	@cached_property
+	def loose_invoices(self):
+		"""Receivable invoices that no open sales order accounts for: no order, or one that is closed or out of scope."""
+		orders = tuple({t.name for t in self.so_terms})
+		if not (orders and self.receivables):
+			return self.receivables
+
+		covered = {
+			r.invoice
+			for r in self.q(
+				"""
+				select distinct parent as invoice from `tabSales Invoice Item`
+				where docstatus = 1 and parent in %(invoices)s and sales_order in %(orders)s""",
+				invoices=tuple(r.name for r in self.receivables),
+				orders=orders,
+			)
+		}
+		return [r for r in self.receivables if r.name not in covered]
 
 	@cached_property
 	def commitments(self):
@@ -508,94 +543,61 @@ class Ctx:
 	def card_receivable_outstanding(self):
 		return self._open(self.receivables, "Customer")
 
-	def card_receivable_due(self):
-		card = self._open([r for r in self.receivables if r.overdue <= 0], "Customer")  # due date today or later
-		return self._by_sales_order(
-			card, ("doctype", "name", "date", "due_date", "party", "project", "amount"), ("name", "date", "due_date", "amount"),
-			"Invoices", lambda r: str(r.due_date),
+	def card_receivable_due(self):  # due date today or later
+		return self._by_order(
+			lambda days: days <= 0,
+			("doctype", "name", "date", "due_date", "party", "project", "amount"),
+			("term", "due_date", "amount", "outstanding", "completion", "status"),
+			lambda r: str(r.due_date),
 		)
 
-	def card_receivable_overdue(self):
-		return self._by_sales_order(
-			self._overdue(self.receivables, "Customer"),
-			("doctype", "name", "due_date", "party", "project", "amount", "overdue", "age", "bucket"),
-			("name", "due_date", "amount", "overdue", "age", "bucket"),
-			"Invoices", lambda r: -r.overdue,
+	def card_receivable_overdue(self):  # due date already passed
+		return self._by_order(
+			lambda days: days > 0,
+			("doctype", "name", "due_date", "party", "project", "amount", "overdue", "bucket"),
+			("term", "due_date", "amount", "outstanding", "overdue", "bucket", "completion", "status"),
+			lambda r: -r.overdue,
+			aging=True,
 		)
 
-	def card_receivable_upcoming(self):
-		card = self._upcoming(self.receivables, self.so_schedule, "Customer")
-		return self._by_sales_order(
-			card, ("doctype", "name", "due_date", "party", "project", "amount"), ("doctype", "name", "due_date", "amount"),
-			"Invoices and Scheduled Payments", lambda r: str(r.due_date),
+	def card_receivable_upcoming(self):  # due date still ahead
+		return self._by_order(
+			lambda days: days < 0,
+			("doctype", "name", "due_date", "party", "project", "amount"),
+			("term", "due_date", "amount", "outstanding", "completion", "status"),
+			lambda r: str(r.due_date),
 		)
 
-	def _by_sales_order(self, card, columns, child_columns, title, sort):
-		"""Detail view: group the card's rows under their sales order, each with its payment terms nested below.
+	def _by_order(self, pick, columns, term_columns, sort, aging=False):
+		"""Customer receivables, sales-order wise: each open order with its unpaid payment terms that `pick` accepts
+		(by days overdue), nested under it. Invoices that no order accounts for stay as plain rows."""
+		terms = defaultdict(list)
+		for t in self.so_terms:
+			if t.outstanding > 0.005 and pick(t.overdue):
+				terms[t.name].append(t)
+		loose = [r for r in self.loose_invoices if pick(r.overdue)]
 
-		An invoice with no sales order (or whose order is no longer valid) stays a plain row; one that
-		belongs to several orders goes under the first. The card's value and count are not touched.
-		"""
-		if not self.detail:
-			return card
-
-		rows = card["rows"]
-		invoices = tuple(r.name for r in rows if r.doctype == "Sales Invoice")
-		links = (
-			self.q(
-				"""
-				select distinct parent as invoice, sales_order from `tabSales Invoice Item`
-				where docstatus = 1 and parent in %(invoices)s and ifnull(sales_order, '') != ''
-				order by sales_order""",
-				invoices=invoices,
+		rows = loose + [
+			frappe._dict(
+				doctype="Sales Order", name=order, date=items[0].date, party=items[0].party, project=items[0].project,
+				due_date=items[0].due_date, amount=sum(t.outstanding for t in items),
+				overdue=max(t.overdue for t in items), bucket=bucket(max(t.overdue for t in items)),
+				children=[{"title": "Payment Terms", "columns": cols(*term_columns, amount="Term Amount"), "rows": items}],
 			)
-			if invoices
-			else []
+			for order, items in terms.items()
+		]
+		extra = {}
+		if aging:
+			by_bucket = defaultdict(float)
+			for r in loose:
+				by_bucket[r.bucket] += r.amount
+			for items in terms.values():
+				for t in items:
+					by_bucket[t.bucket] += t.outstanding
+			extra["summary"] = [(f"{b} days", by_bucket[b]) for _limit, b in BUCKETS]
+		return self._card(
+			sorted(rows, key=sort), cols(*columns, party="Customer", amount="Outstanding"), **extra
 		)
-		order_of = {}
-		for link in links:
-			order_of.setdefault(("Sales Invoice", link.invoice), link.sales_order)
-
-		groups, plain = defaultdict(list), []
-		for r in rows:
-			order = r.name if r.doctype == "Sales Order" else order_of.get((r.doctype, r.name))  # open orders' schedule rows
-			(groups[order] if order else plain).append(r)
-
-		dates = {
-			o.name: o.date
-			for o in (
-				self.q(
-					"select name, transaction_date as date from `tabSales Order` where docstatus = 1 and name in %(orders)s",
-					orders=tuple(groups),
-				)
-				if groups
-				else []
-			)
-		}
-		terms = self.terms_by_order(tuple(dates))
-		term_columns = cols("term", "amount", "completion", "status", amount="Term Amount")
-
-		out = list(plain)
-		for order, items in groups.items():
-			if order not in dates:
-				out += items
-				continue
-			parent = frappe._dict(
-				doctype="Sales Order", name=order, date=dates[order], party=items[0].party, project=items[0].project,
-				due_date=min(str(r.due_date) for r in items), amount=sum(flt(r.amount) for r in items),
-				children=[
-					{"title": title, "columns": cols(*child_columns, amount="Outstanding"), "rows": items},
-					{"title": "Payment Terms", "columns": term_columns, "rows": terms.get(order, [])},
-				],
-			)
-			if "overdue" in child_columns:  # the order carries its oldest invoice's age
-				oldest = max(items, key=lambda r: r.overdue)
-				parent.update(overdue=oldest.overdue, age=oldest.age, bucket=oldest.bucket)
-			out.append(parent)
-
-		card["rows"] = sorted(out, key=sort)
-		card["columns"] = cols(*columns, party="Customer", amount="Outstanding")
-		return card
 
 	# -- supplier side -------------------------------------------------------
 
