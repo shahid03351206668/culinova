@@ -309,6 +309,11 @@
 	font-size: 11px;
 }
 
+/* nested rows that are shown for context but not counted in the total */
+.pfc-sub .pfc-muted {
+	opacity: 0.5;
+}
+
 .pfc-sub-title {
 	margin-top: 6px;
 	font-size: 11px;

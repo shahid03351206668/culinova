@@ -584,35 +584,44 @@ class Ctx:
 		)
 
 	def _by_order(self, pick, columns, term_columns, sort, aging=False):
-		"""Customer receivables, sales-order wise: each open order with its unpaid payment terms that `pick` accepts
-		(by days overdue), nested under it. Invoices that no order accounts for stay as plain rows."""
-		terms = defaultdict(list)
+		"""Customer receivables, sales-order wise. An order is listed when it has an unpaid payment term that `pick`
+		accepts (by days overdue) and only those terms are added up; all its terms are shown under it, the ones
+		that are not counted (paid, or in another bucket) greyed. Invoices that no order accounts for stay plain rows."""
+		orders = defaultdict(list)
 		for t in self.so_terms:
-			if t.outstanding > 0.005 and pick(t.overdue):
-				terms[t.name].append(t)
+			orders[t.name].append(t)
+		counted = lambda t: t.outstanding > 0.005 and pick(t.overdue)
 		loose = [r for r in self.loose_invoices if pick(r.overdue)]
 
-		rows = loose + [
-			frappe._dict(
-				doctype="Sales Order", name=order, date=items[0].date, party=items[0].party, project=items[0].project,
-				due_date=items[0].due_date, amount=sum(t.outstanding for t in items),
-				overdue=max(t.overdue for t in items), bucket=bucket(max(t.overdue for t in items)),
-				children=[{"title": "Payment Terms", "columns": cols(*term_columns, amount="Term Amount"), "rows": items}],
+		rows, by_bucket = list(loose), defaultdict(float)
+		for r in loose:
+			by_bucket[r.bucket] += r.amount
+		for order, terms in orders.items():
+			due = [t for t in terms if counted(t)]
+			if not due:  # fully paid (or nothing in this bucket): the order is not part of this card
+				continue
+			oldest = max(t.overdue for t in due)
+			rows.append(
+				frappe._dict(
+					doctype="Sales Order", name=order, date=due[0].date, party=due[0].party, project=due[0].project,
+					due_date=due[0].due_date, amount=sum(t.outstanding for t in due), overdue=oldest, bucket=bucket(oldest),
+					children=[
+						{
+							"title": "Payment Terms (greyed rows are not counted in the total)",
+							"columns": cols(*term_columns, amount="Term Amount"),
+							"rows": [
+								frappe._dict(t, muted=not counted(t), overdue=t.overdue if t.overdue > 0 else None)  # days past due only
+								for t in terms
+							],
+						}
+					],
+				)
 			)
-			for order, items in terms.items()
-		]
-		extra = {}
-		if aging:
-			by_bucket = defaultdict(float)
-			for r in loose:
-				by_bucket[r.bucket] += r.amount
-			for items in terms.values():
-				for t in items:
-					by_bucket[t.bucket] += t.outstanding
-			extra["summary"] = [(f"{b} days", by_bucket[b]) for _limit, b in BUCKETS]
-		return self._card(
-			sorted(rows, key=sort), cols(*columns, party="Customer", amount="Outstanding"), **extra
-		)
+			for t in due:
+				by_bucket[t.bucket] += t.outstanding
+
+		extra = {"summary": [(f"{b} days", by_bucket[b]) for _limit, b in BUCKETS]} if aging else {}
+		return self._card(sorted(rows, key=sort), cols(*columns, party="Customer", amount="Outstanding"), **extra)
 
 	# -- supplier side -------------------------------------------------------
 

@@ -262,7 +262,7 @@ culinova.ProjectFinancialControl = class {
 			list.length
 				? `<div class="pfc-sub-title">${this.esc(title)}</div>
 					<table class="pfc-sub"><thead>${this.head(cols)}</thead>
-					<tbody>${list.map((child, j) => `<tr>${this.cells(cols, child, j)}</tr>`).join("")}</tbody></table>`
+					<tbody>${list.map((child, j) => `<tr class="${child.muted ? "pfc-muted" : ""}">${this.cells(cols, child, j)}</tr>`).join("")}</tbody></table>`
 				: "";
 		const body = rows
 			.map(
