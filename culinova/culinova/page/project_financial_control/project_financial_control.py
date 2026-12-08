@@ -1,0 +1,561 @@
+# Copyright (c) 2026, Codes Soft and contributors
+# For license information, please see license.txt
+
+from collections import defaultdict
+from functools import cached_property
+
+import frappe
+from frappe import _
+from frappe.utils import date_diff, flt, today
+
+ROLES = ("Accounts Manager", "Projects Manager", "System Manager")  # keep in sync with the Page roles
+BUCKETS = ((30, "1-30"), (60, "31-60"), (90, "61-90"), (float("inf"), "90+"))
+FLOW = ("actual_in", "actual_out", "forecast_in", "forecast_out")
+
+# fieldname: (label, fieldtype[, options]) - the detail tables pick their columns from here
+FIELDS = {
+	"doctype": ("Type", "Data"),
+	"name": ("Document", "Doc"),  # links to the row's own doctype
+	"project": ("Project", "Link", "Project"),
+	"account": ("Account", "Link", "Account"),
+	"party": ("Party", "Data"),
+	"date": ("Date", "Date"),
+	"due_date": ("Due Date", "Date"),
+	"status": ("Status", "Data"),
+	"mode_of_payment": ("Mode of Payment", "Data"),
+	"category": ("Category", "Data"),
+	"account_type": ("Type", "Data"),
+	"bucket": ("Aging (Days)", "Data"),
+	"period": ("Month", "Data"),
+	"per_billed": ("Billed", "Percent"),
+	"margin": ("Margin", "Percent"),
+	"age": ("Invoice Age (Days)", "Int"),
+	"overdue": ("Days Overdue", "Int"),
+	**{
+		field: (label, "Currency")
+		for field, label in {
+			"amount": "Amount",
+			"net": "Net Amount",
+			"gross": "Total incl. Tax",
+			"contract": "Contract Value",
+			"actual": "Actual Cost",
+			"committed": "Open POs",
+			"estimated": "Estimates",
+			"final_cost": "Est. Final Cost",
+			"profit": "Expected Profit",
+			"actual_in": "Actual In",
+			"actual_out": "Actual Out",
+			"forecast_in": "Forecast In",
+			"forecast_out": "Forecast Out",
+			"cumulative": "Cumulative",
+			"deficit": "Deficit",
+			"need": "Peak Funding Need",
+			"balance": "Net Position",
+		}.items()
+	},
+}
+
+
+def cols(*fields, **labels):
+	"""Column definitions for the detail table; `labels` overrides the default label of a field."""
+	out = []
+	for field in fields:
+		label, fieldtype, *options = FIELDS[field]
+		out.append(
+			{
+				"fieldname": field,
+				"label": labels.get(field, label),
+				"fieldtype": fieldtype,
+				"options": options[0] if options else None,
+			}
+		)
+	return out
+
+
+def _roll(events, size=None):
+	"""Net cash flow per day (or per month with size=7) with the running balance."""
+	periods = {}
+	for e in sorted(events, key=lambda e: e["date"]):
+		p = periods.setdefault(e["date"][:size], dict.fromkeys(FLOW, 0))
+		p[e["kind"]] += e["amount"]
+
+	rows, balance = [], 0
+	for period, p in periods.items():
+		net = p["actual_in"] + p["forecast_in"] - p["actual_out"] - p["forecast_out"]
+		balance += net
+		rows.append({"period": period, **p, "net": net, "cumulative": balance})
+	return rows
+
+
+@frappe.whitelist()
+def get_data(filters, card=None):
+	"""Headline (value + count) of every card, or one card with its detail rows when `card` is given."""
+	frappe.only_for(ROLES)
+	ctx = Ctx(frappe.parse_json(filters))
+
+	if card:
+		return {**ctx.card(card), "currency": ctx.currency}
+
+	cards = {}
+	for key in CARDS:
+		c = ctx.card(key)
+		cards[key] = {"value": c["value"], "count": c["count"]}
+	return {"currency": ctx.currency, "cards": cards}
+
+
+class Ctx:
+	"""One dashboard request: resolves the project scope once and caches the datasets the cards share.
+
+	Money is in company currency. Revenue, cost and profit figures are net of tax;
+	cash, receivables and payables are gross.
+	"""
+
+	def __init__(self, filters):
+		self.today = today()
+		self.company = (
+			filters.get("company")
+			or frappe.defaults.get_user_default("Company")
+			or frappe.db.get_single_value("Global Defaults", "default_company")
+		)
+		if not self.company:
+			frappe.throw(_("Please select a Company"))
+
+		scope = {"company": self.company}
+		if filters.get("customer"):
+			scope["customer"] = filters["customer"]
+		if filters.get("project"):
+			scope["name"] = filters["project"]
+		self.projects = tuple(frappe.get_all("Project", filters=scope, pluck="name"))
+		self.currency = frappe.get_cached_value("Company", self.company, "default_currency")
+		# the "estimated additional cost" typed on the page; it belongs to the selected project
+		self.estimate = flt(filters.get("estimate")) if filters.get("project") else 0
+
+	def q(self, sql, **params):
+		if "%(projects)s" in sql and not self.projects:
+			return []
+		params.update(projects=self.projects, today=self.today, company=self.company)
+		return frappe.db.sql(sql, params, as_dict=True)
+
+	def card(self, key):
+		if key not in CARDS:
+			frappe.throw(_("Unknown card: {0}").format(key))
+		return getattr(self, f"card_{key}")()
+
+	# -- datasets ------------------------------------------------------------
+
+	@cached_property
+	def orders(self):
+		"""Submitted sales orders, leaving out any that a newer amendment has replaced."""
+		return self.q("""
+			select 'Sales Order' as doctype, name, project, customer_name as party,
+				transaction_date as date, status, per_billed, base_net_total as amount
+			from `tabSales Order` so
+			where docstatus = 1 and project in %(projects)s
+				and not exists (
+					select 1 from `tabSales Order` a where a.amended_from = so.name and a.docstatus < 2
+				)
+			order by transaction_date desc""")
+
+	def _invoices(self, dt):
+		party = "customer" if dt == "Sales Invoice" else "supplier"
+		rows = self.q(
+			f"""
+			select %(dt)s as doctype, name, project, {party}_name as party, posting_date as date,
+				coalesce(due_date, posting_date) as due_date,
+				base_net_total as net, base_grand_total as gross,
+				if(party_account_currency = currency, outstanding_amount * conversion_rate, outstanding_amount) as amount
+			from `tab{dt}`
+			where docstatus = 1 and project in %(projects)s
+			order by posting_date desc""",
+			dt=dt,
+		)
+		for r in rows:  # amount is the outstanding balance; negative overdue = days until due
+			r.age = date_diff(self.today, r.date)
+			r.overdue = date_diff(self.today, r.due_date)
+			r.bucket = next(b for limit, b in BUCKETS if r.overdue <= limit) if r.overdue > 0 else ""
+		return rows
+
+	@cached_property
+	def sales_invoices(self):
+		return self._invoices("Sales Invoice")
+
+	@cached_property
+	def purchase_invoices(self):
+		return self._invoices("Purchase Invoice")
+
+	@cached_property
+	def receivables(self):
+		return [r for r in self.sales_invoices if r.amount > 0]
+
+	@cached_property
+	def payables(self):
+		return [r for r in self.purchase_invoices if r.amount > 0]
+
+	def _payments(self, ptype):
+		"""Entries tagged with the project, plus entries allocated to the project's own invoices/orders."""
+		customer = ptype == "Receive"
+		party_type, amount = ("Customer", "base_received_amount") if customer else ("Supplier", "base_paid_amount")
+		where = "pe.docstatus = 1 and pe.payment_type = %(ptype)s and pe.party_type = %(party_type)s"
+
+		def select(project, amount):
+			return (
+				f"select 'Payment Entry' as doctype, pe.name, {project} as project, pe.party_name as party, "
+				f"pe.posting_date as date, pe.mode_of_payment, {amount} as amount from `tabPayment Entry` pe"
+			)
+
+		parts = [f"{select('pe.project', 'pe.' + amount)} where {where} and pe.project in %(projects)s"]
+		for dt in ("Sales Invoice", "Sales Order") if customer else ("Purchase Invoice", "Purchase Order"):
+			parts.append(
+				f"{select('d.project', 'ref.allocated_amount')} "
+				f"join `tabPayment Entry Reference` ref on ref.parent = pe.name "
+				f"join `tab{dt}` d on d.name = ref.reference_name "
+				f"where ref.reference_doctype = '{dt}' and {where} "
+				f"and ifnull(pe.project, '') = '' and d.project in %(projects)s"
+			)
+		return self.q(" union all ".join(parts) + " order by date desc", ptype=ptype, party_type=party_type)
+
+	@cached_property
+	def pay_in(self):
+		return self._payments("Receive")
+
+	@cached_property
+	def pay_out(self):
+		return self._payments("Pay")
+
+	def _schedule(self, dt):
+		"""Not-yet-invoiced value of open orders, spread over their payment-schedule rows.
+
+		What is already billed, plus advances paid and not yet allocated, is consumed from the earliest rows.
+		"""
+		party, fallback = ("customer", "delivery_date") if dt == "Sales Order" else ("supplier", "schedule_date")
+		rows = self.q(
+			f"""
+			select o.name, o.project, o.{party}_name as party, o.grand_total, o.per_billed, o.advance_paid,
+				o.conversion_rate, coalesce(ps.due_date, o.{fallback}, o.transaction_date) as due_date,
+				coalesce(ps.payment_amount, o.grand_total) as payment_amount
+			from `tab{dt}` o
+			left join `tabPayment Schedule` ps on ps.parent = o.name and ps.parenttype = %(dt)s
+			where o.docstatus = 1 and o.status != 'Closed' and o.per_billed < 100 and o.project in %(projects)s
+			order by o.name, due_date""",
+			dt=dt,
+		)
+		covered, out = {}, []
+		for r in rows:
+			done = covered.get(r.name, flt(r.grand_total) * flt(r.per_billed) / 100 + flt(r.advance_paid))
+			covered[r.name] = max(done - flt(r.payment_amount), 0)
+			amount = max(flt(r.payment_amount) - done, 0) * flt(r.conversion_rate or 1)
+			if amount > 0:
+				out.append(
+					frappe._dict(
+						doctype=dt, name=r.name, project=r.project, party=r.party, due_date=r.due_date, amount=amount
+					)
+				)
+		return out
+
+	@cached_property
+	def so_schedule(self):
+		return self._schedule("Sales Order")
+
+	@cached_property
+	def po_schedule(self):
+		return self._schedule("Purchase Order")
+
+	@cached_property
+	def commitments(self):
+		"""Open purchase orders: net value not yet invoiced."""
+		return self.q("""
+			select 'Purchase Order' as doctype, name, project, supplier_name as party,
+				transaction_date as date, base_net_total * (100 - per_billed) / 100 as amount
+			from `tabPurchase Order`
+			where docstatus = 1 and status != 'Closed' and per_billed < 100 and project in %(projects)s
+			order by transaction_date desc""")
+
+	@cached_property
+	def estimates(self):
+		if not (self.estimate and self.projects):
+			return []
+		return [
+			frappe._dict(
+				doctype="Estimate", name="", project=self.projects[0], party=_("Estimated additional cost"), date=None, amount=self.estimate
+			)
+		]
+
+	@cached_property
+	def costs(self):
+		"""Purchase invoices by item group, plus journal / expense-claim postings to expense accounts."""
+		return self.q("""
+			select 'Purchase Invoice' as doctype, pi.name, pi.project, pi.posting_date as date,
+				pi.supplier_name as party, pii.item_group as category, sum(pii.base_net_amount) as amount
+			from `tabPurchase Invoice` pi
+			join `tabPurchase Invoice Item` pii on pii.parent = pi.name
+			where pi.docstatus = 1 and pi.project in %(projects)s
+			group by pi.name, pii.item_group
+			union all
+			select gle.voucher_type, gle.voucher_no, gle.project, min(gle.posting_date), '', gle.account,
+				sum(gle.debit - gle.credit)
+			from `tabGL Entry` gle
+			join `tabAccount` acc on acc.name = gle.account and acc.root_type = 'Expense'
+			where gle.is_cancelled = 0 and gle.voucher_type in ('Journal Entry', 'Expense Claim')
+				and gle.project in %(projects)s
+			group by gle.voucher_type, gle.voucher_no, gle.project, gle.account
+			having sum(gle.debit - gle.credit) != 0
+			order by date desc""")
+
+	@cached_property
+	def accounts(self):
+		return self.q("""
+			select acc.name as account, acc.account_type, sum(gle.debit - gle.credit) as amount
+			from `tabAccount` acc
+			join `tabGL Entry` gle on gle.account = acc.name
+			where acc.company = %(company)s and acc.is_group = 0 and acc.account_type in ('Bank', 'Cash')
+				and gle.is_cancelled = 0 and gle.posting_date <= %(today)s
+			group by acc.name, acc.account_type
+			order by amount desc""")
+
+	@cached_property
+	def events(self):
+		"""Every actual and forecast cash movement. A forecast that is already late is expected today."""
+		out = []
+
+		def add(rows, kind, date="date"):
+			for r in rows:
+				d = str(r[date])
+				out.append(
+					{
+						"project": r.project,
+						"kind": kind,
+						"amount": r.amount,
+						"date": d if kind.startswith("actual") else max(d, self.today),
+					}
+				)
+
+		add(self.pay_in, "actual_in")
+		add(self.pay_out, "actual_out")
+		add(self.receivables + self.so_schedule, "forecast_in", "due_date")
+		add(self.payables + self.po_schedule, "forecast_out", "due_date")
+		return out
+
+	@cached_property
+	def by_project(self):
+		"""Contract value, cost and the resulting profit per project."""
+		rows = defaultdict(lambda: dict.fromkeys(("contract", "actual", "committed", "estimated"), 0))
+		for key, data in (
+			("contract", self.orders),
+			("actual", self.costs),
+			("committed", self.commitments),
+			("estimated", self.estimates),
+		):
+			for r in data:
+				rows[r.project][key] += flt(r.amount)
+
+		out = []
+		for project, v in rows.items():
+			final = v["actual"] + v["committed"] + v["estimated"]
+			profit = v["contract"] - final
+			margin = profit / v["contract"] * 100 if v["contract"] else None
+			out.append({"project": project, **v, "final_cost": final, "profit": profit, "margin": margin})
+		return sorted(out, key=lambda r: -r["contract"])
+
+	@cached_property
+	def totals(self):
+		t = {
+			k: sum(r[k] for r in self.by_project)
+			for k in ("contract", "actual", "committed", "estimated", "final_cost", "profit")
+		}
+		t["margin"] = t["profit"] / t["contract"] * 100 if t["contract"] else None
+		return t
+
+	# -- card builders -------------------------------------------------------
+
+	@staticmethod
+	def _card(rows, columns, key="amount", **extra):
+		return {"value": sum(flt(r[key]) for r in rows), "count": len(rows), "rows": rows, "columns": columns, **extra}
+
+	def _open(self, rows, party):
+		return self._card(
+			rows, cols("name", "date", "due_date", "party", "project", "amount", party=party, amount="Outstanding")
+		)
+
+	def _overdue(self, rows, party):
+		rows = sorted((r for r in rows if r.overdue > 0), key=lambda r: -r.overdue)
+		by_bucket = defaultdict(float)
+		for r in rows:
+			by_bucket[r.bucket] += r.amount
+		return self._card(
+			rows,
+			cols(
+				"name", "due_date", "party", "project", "amount", "overdue", "age", "bucket",
+				party=party, amount="Outstanding",
+			),
+			summary=[(f"{bucket} days", by_bucket[bucket]) for _limit, bucket in BUCKETS],
+		)
+
+	def _upcoming(self, rows, scheduled, party):
+		"""Invoices not yet due, plus the not-yet-invoiced part of open orders, by due date."""
+		rows = sorted([r for r in rows if r.overdue < 0] + scheduled, key=lambda r: str(r.due_date))
+		return self._card(rows, cols("doctype", "name", "due_date", "party", "project", "amount", party=party))
+
+	# -- customer side -------------------------------------------------------
+
+	def card_contract_value(self):
+		return self._card(
+			self.orders,
+			cols("name", "date", "party", "project", "status", "per_billed", "amount", party="Customer", amount="Contract Value (Net)"),
+		)
+
+	def card_invoiced_revenue(self):
+		return self._card(
+			self.sales_invoices,
+			cols("name", "date", "party", "project", "net", "gross", party="Customer", net="Revenue (Net)"),
+			key="net",
+		)
+
+	def card_cash_collected(self):
+		return self._card(self.pay_in, cols("name", "date", "party", "project", "mode_of_payment", "amount", party="Customer"))
+
+	def card_receivable_outstanding(self):
+		return self._open(self.receivables, "Customer")
+
+	def card_receivable_due(self):
+		return self._open([r for r in self.receivables if r.overdue >= 0], "Customer")
+
+	def card_receivable_overdue(self):
+		return self._overdue(self.receivables, "Customer")
+
+	def card_receivable_upcoming(self):
+		return self._upcoming(self.receivables, self.so_schedule, "Customer")
+
+	# -- supplier side -------------------------------------------------------
+
+	def card_actual_costs(self):
+		by_category = defaultdict(float)
+		for r in self.costs:
+			by_category[r.category] += flt(r.amount)
+		top = sorted(by_category.items(), key=lambda kv: -abs(kv[1]))[:8]
+		return self._card(
+			self.costs,
+			cols("doctype", "name", "date", "party", "category", "project", "amount", party="Supplier", amount="Cost (Net)"),
+			summary=top,
+		)
+
+	def card_supplier_payments(self):
+		return self._card(self.pay_out, cols("name", "date", "party", "project", "mode_of_payment", "amount", party="Supplier"))
+
+	def card_payable_outstanding(self):
+		return self._open(self.payables, "Supplier")
+
+	def card_payable_due(self):
+		return self._open([r for r in self.payables if r.overdue >= 0], "Supplier")
+
+	def card_payable_overdue(self):
+		return self._overdue(self.payables, "Supplier")
+
+	def card_payable_upcoming(self):
+		return self._upcoming(self.payables, self.po_schedule, "Supplier")
+
+	# -- forecast and profit -------------------------------------------------
+
+	def card_future_payments(self):
+		rows = sorted(self.po_schedule, key=lambda r: str(r.due_date))
+		return self._card(
+			rows, cols("name", "due_date", "party", "project", "amount", party="Supplier", amount="Expected Payment")
+		)
+
+	def card_cost_to_complete(self):
+		t = self.totals
+		return self._card(
+			self.commitments + self.estimates,
+			cols(
+				"doctype", "name", "party", "project", "date", "amount",
+				party="Supplier / Item", date="PO Date", amount="Remaining Cost (Net)",
+			),
+			summary=[
+				("Actual Cost", t["actual"]),
+				("Open PO Commitments", t["committed"]),
+				("Estimates", t["estimated"]),
+				("Estimated Final Cost", t["final_cost"]),
+			],
+		)
+
+	def card_expected_profit(self):
+		t = self.totals
+		return self._card(
+			self.by_project,
+			cols("project", "contract", "actual", "committed", "estimated", "final_cost", "profit", "margin"),
+			key="profit",
+			summary=[
+				("Contract Value", t["contract"]),
+				("Estimated Final Cost", t["final_cost"]),
+				("Expected Profit", t["profit"]),
+				("Margin", t["margin"], "Percent"),
+			],
+		)
+
+	def card_expected_margin(self):
+		return {**self.card_expected_profit(), "value": self.totals["margin"]}
+
+	# -- cash ----------------------------------------------------------------
+
+	def card_cash_flow(self):
+		return self._card(
+			_roll(self.events, 7), cols("period", *FLOW, "net", "cumulative", net="Net Cash Flow"), key="net"
+		)
+
+	def card_funding_gap(self):
+		rows = [
+			{**r, "date": r["period"], "deficit": -r["cumulative"]} for r in _roll(self.events) if r["cumulative"] < 0
+		]
+		peak = max(rows, key=lambda r: r["deficit"], default=None)
+		card = self._card(
+			rows,
+			cols("date", "net", "cumulative", "deficit", net="Net Cash Flow", cumulative="Cash Balance"),
+			key="deficit",
+			summary=[
+				("Peak Funding Need", peak["deficit"]),
+				("Peak Date", peak["date"], "Date"),
+				("First Deficit", rows[0]["date"], "Date"),
+			]
+			if peak
+			else [],
+		)
+		card["value"] = peak["deficit"] if peak else 0
+		return card
+
+	def card_cash_position(self):
+		return self._card(self.accounts, cols("account", "account_type", "amount", amount="Balance"))
+
+	def card_cash_allocation(self):
+		by_project = defaultdict(list)
+		for e in self.events:
+			by_project[e["project"]].append(e)
+
+		rows = []
+		for project, events in by_project.items():
+			flow = _roll(events)
+			rows.append(
+				{
+					"project": project,
+					"need": max(0, -min(r["cumulative"] for r in flow)),
+					"balance": flow[-1]["cumulative"],
+				}
+			)
+		rows.sort(key=lambda r: -r["need"])
+
+		liquidity = sum(a.amount for a in self.accounts)
+		need = sum(r["need"] for r in rows)
+		card = self._card(
+			rows,
+			cols("project", "need", "balance", balance="Net Position (incl. forecast)"),
+			key="need",
+			summary=[
+				("Company Liquidity", liquidity),
+				("Project Funding Needs", need),
+				("Project Surpluses", sum(r["balance"] for r in rows if r["balance"] > 0)),
+				("Headroom", liquidity - need),
+			],
+		)
+		card["value"] = liquidity - need
+		return card
+
+
+CARDS = [name[5:] for name in vars(Ctx) if name.startswith("card_")]

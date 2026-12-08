@@ -1,0 +1,29 @@
+{
+ "content": null,
+ "creation": "2026-12-08 20:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-08 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Culinova",
+ "name": "project-financial-control",
+ "owner": "Administrator",
+ "page_name": "project-financial-control",
+ "roles": [
+  {
+   "role": "Accounts Manager"
+  },
+  {
+   "role": "Projects Manager"
+  },
+  {
+   "role": "System Manager"
+  }
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Project Financial Control"
+}
