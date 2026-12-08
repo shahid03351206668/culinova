@@ -291,11 +291,13 @@ class Ctx:
 		Delivery = the order's delivered share, Installation = installed qty of the ordered qty (other types
 		have none). The status is Paid (all paid). A row with a milestone is judged by its completion: none done =
 		Not Due; some done and nothing paid = Overdue; paid less than the done share = Partially Due; paid at
-		least the done share = Partially Paid. A row without one is judged by its due date: once passed Overdue
-		(nothing paid) or Partially Due; before it Not Due or Partially Paid. Amounts are in company currency.
+		least the done share = Partially Paid. An Advance row is Not Due until the order has an invoice or a
+		delivery, then Overdue (Partially Due if part is paid). Any other row is judged by its due date: once
+		passed Overdue (nothing paid) or Partially Due; before it Not Due or Partially Paid.
+		Amounts are in company currency.
 		"""
 		rows = self.q("""
-			select o.name, o.project, o.customer_name as party, o.transaction_date as date, o.per_delivered,
+			select o.name, o.project, o.customer_name as party, o.transaction_date as date, o.per_delivered, o.per_billed,
 				o.conversion_rate, coalesce(ps.due_date, o.delivery_date, o.transaction_date) as due_date,
 				ps.payment_term, coalesce(ps.invoice_portion, 100) as invoice_portion,
 				coalesce(ps.payment_amount, o.grand_total) as payment_amount, pt.payment_term_type
@@ -367,6 +369,12 @@ class Ctx:
 					status = "Overdue"
 				else:
 					status = "Partially Due" if payment + 0.1 < completion else "Partially Paid"
+			elif kind == "Advance":
+				# an advance is owed once the work has begun: an invoice raised or goods delivered
+				if flt(r.per_billed) > 0 or flt(r.per_delivered) > 0:
+					status = "Partially Due" if payment > 0 else "Overdue"
+				else:
+					status = "Partially Paid" if payment > 0 else "Not Due"
 			elif days > 0:  # no milestone: by the due date
 				status = "Partially Due" if payment > 0 else "Overdue"
 			else:
