@@ -238,7 +238,7 @@ culinova.ProjectFinancialControl = class {
 			.finally(() => $body.removeClass("pfc-loading"));
 	}
 
-	detail_html({ columns, rows, summary = [], child_columns }) {
+	detail_html({ columns, rows, summary = [] }) {
 		const chips = summary
 			.map(
 				([label, value, type]) => `
@@ -249,28 +249,29 @@ culinova.ProjectFinancialControl = class {
 			)
 			.join("");
 
-		return `<div class="pfc-chips">${chips}</div>${this.table_html(columns, rows, child_columns)}`;
+		return `<div class="pfc-chips">${chips}</div>${this.table_html(columns, rows)}`;
 	}
 
-	// rows may carry `children` (shown small, under the row, with child_columns); those rows get a collapse toggle
-	table_html(columns, rows, child_columns) {
+	// rows may carry `children`: small nested tables ({ title, columns, rows }) shown under the row, with a collapse toggle
+	table_html(columns, rows) {
 		if (!rows.length) return `<div class="pfc-empty text-muted text-center">${__("No records found")}</div>`;
 
-		const nested = child_columns && rows.some((r) => r.children && r.children.length);
+		const nested = rows.some((r) => r.children);
 		const toggle = `<button class="pfc-toggle-btn" title="${__("Expand / collapse")}"><span class="pfc-chevron"></span></button>`;
+		const block = ({ title, columns: cols, rows: list }) =>
+			list.length
+				? `<div class="pfc-sub-title">${this.esc(title)}</div>
+					<table class="pfc-sub"><thead>${this.head(cols)}</thead>
+					<tbody>${list.map((child, j) => `<tr>${this.cells(cols, child, j)}</tr>`).join("")}</tbody></table>`
+				: "";
 		const body = rows
-			.map((row, i) => {
-				const kids = nested && row.children && row.children.length;
-				return (
-					`<tr class="${kids ? "pfc-parent" : ""}">${nested ? `<td class="pfc-toggle">${kids ? toggle : ""}</td>` : ""}${this.cells(columns, row, i)}</tr>` +
-					(kids
-						? `<tr class="pfc-children"><td></td><td colspan="${columns.length + 1}">
-							<table class="pfc-sub"><thead>${this.head(child_columns)}</thead>
-							<tbody>${row.children.map((child, j) => `<tr>${this.cells(child_columns, child, j)}</tr>`).join("")}</tbody></table>
-						</td></tr>`
+			.map(
+				(row, i) =>
+					`<tr class="${row.children ? "pfc-parent" : ""}">${nested ? `<td class="pfc-toggle">${row.children ? toggle : ""}</td>` : ""}${this.cells(columns, row, i)}</tr>` +
+					(row.children
+						? `<tr class="pfc-children"><td></td><td colspan="${columns.length + 1}">${row.children.map(block).join("")}</td></tr>`
 						: "")
-				);
-			})
+			)
 			.join("");
 
 		return `

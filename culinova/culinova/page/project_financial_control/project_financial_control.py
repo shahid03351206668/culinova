@@ -32,7 +32,6 @@ FIELDS = {
 	"margin": ("Margin", "Percent"),
 	"age": ("Invoice Age (Days)", "Int"),
 	"overdue": ("Days Overdue", "Int"),
-	"sales_order": ("Sales Order", "Data"),
 	"term": ("Payment Term", "Data"),
 	"completion": ("Completion", "Percent"),
 	**{
@@ -510,40 +509,93 @@ class Ctx:
 		return self._open(self.receivables, "Customer")
 
 	def card_receivable_due(self):
-		return self._open([r for r in self.receivables if r.overdue <= 0], "Customer")  # due date today or later
+		card = self._open([r for r in self.receivables if r.overdue <= 0], "Customer")  # due date today or later
+		return self._by_sales_order(
+			card, ("doctype", "name", "date", "due_date", "party", "project", "amount"), ("name", "date", "due_date", "amount"),
+			"Invoices", lambda r: str(r.due_date),
+		)
 
 	def card_receivable_overdue(self):
-		card = self._overdue(self.receivables, "Customer")
-		if self.detail:
-			self._with_sales_orders(card)
-		return card
+		return self._by_sales_order(
+			self._overdue(self.receivables, "Customer"),
+			("doctype", "name", "due_date", "party", "project", "amount", "overdue", "age", "bucket"),
+			("name", "due_date", "amount", "overdue", "age", "bucket"),
+			"Invoices", lambda r: -r.overdue,
+		)
 
-	def _with_sales_orders(self, card):
-		"""Give each overdue invoice its sales order(s) and, nested under it, those orders' payment-term rows."""
+	def card_receivable_upcoming(self):
+		card = self._upcoming(self.receivables, self.so_schedule, "Customer")
+		return self._by_sales_order(
+			card, ("doctype", "name", "due_date", "party", "project", "amount"), ("doctype", "name", "due_date", "amount"),
+			"Invoices and Scheduled Payments", lambda r: str(r.due_date),
+		)
+
+	def _by_sales_order(self, card, columns, child_columns, title, sort):
+		"""Detail view: group the card's rows under their sales order, each with its payment terms nested below.
+
+		An invoice with no sales order (or whose order is no longer valid) stays a plain row; one that
+		belongs to several orders goes under the first. The card's value and count are not touched.
+		"""
+		if not self.detail:
+			return card
+
 		rows = card["rows"]
+		invoices = tuple(r.name for r in rows if r.doctype == "Sales Invoice")
 		links = (
 			self.q(
 				"""
 				select distinct parent as invoice, sales_order from `tabSales Invoice Item`
-				where docstatus = 1 and parent in %(invoices)s and ifnull(sales_order, '') != ''""",
-				invoices=tuple(r.name for r in rows),
+				where docstatus = 1 and parent in %(invoices)s and ifnull(sales_order, '') != ''
+				order by sales_order""",
+				invoices=invoices,
 			)
-			if rows
+			if invoices
 			else []
 		)
-		terms = self.terms_by_order(tuple({link.sales_order for link in links}))
-		orders = defaultdict(list)
+		order_of = {}
 		for link in links:
-			orders[link.invoice].append(link.sales_order)
+			order_of.setdefault(("Sales Invoice", link.invoice), link.sales_order)
 
+		groups, plain = defaultdict(list), []
 		for r in rows:
-			r.sales_order = ", ".join(sorted(orders[r.name]))
-			r.children = [t for so in sorted(orders[r.name]) for t in terms.get(so, [])]
-		card["columns"][1:1] = cols("sales_order")  # right after the invoice
-		card["child_columns"] = cols("name", "term", "amount", "completion", "status", name="Sales Order", amount="Term Amount")
+			order = r.name if r.doctype == "Sales Order" else order_of.get((r.doctype, r.name))  # open orders' schedule rows
+			(groups[order] if order else plain).append(r)
 
-	def card_receivable_upcoming(self):
-		return self._upcoming(self.receivables, self.so_schedule, "Customer")
+		dates = {
+			o.name: o.date
+			for o in (
+				self.q(
+					"select name, transaction_date as date from `tabSales Order` where docstatus = 1 and name in %(orders)s",
+					orders=tuple(groups),
+				)
+				if groups
+				else []
+			)
+		}
+		terms = self.terms_by_order(tuple(dates))
+		term_columns = cols("term", "amount", "completion", "status", amount="Term Amount")
+
+		out = list(plain)
+		for order, items in groups.items():
+			if order not in dates:
+				out += items
+				continue
+			parent = frappe._dict(
+				doctype="Sales Order", name=order, date=dates[order], party=items[0].party, project=items[0].project,
+				due_date=min(str(r.due_date) for r in items), amount=sum(flt(r.amount) for r in items),
+				children=[
+					{"title": title, "columns": cols(*child_columns, amount="Outstanding"), "rows": items},
+					{"title": "Payment Terms", "columns": term_columns, "rows": terms.get(order, [])},
+				],
+			)
+			if "overdue" in child_columns:  # the order carries its oldest invoice's age
+				oldest = max(items, key=lambda r: r.overdue)
+				parent.update(overdue=oldest.overdue, age=oldest.age, bucket=oldest.bucket)
+			out.append(parent)
+
+		card["rows"] = sorted(out, key=sort)
+		card["columns"] = cols(*columns, party="Customer", amount="Outstanding")
+		return card
 
 	# -- supplier side -------------------------------------------------------
 

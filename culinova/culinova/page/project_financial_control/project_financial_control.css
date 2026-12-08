@@ -309,6 +309,13 @@
 	font-size: 11px;
 }
 
+.pfc-sub-title {
+	margin-top: 6px;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--text-muted);
+}
+
 .pfc-table .pfc-sub th,
 .pfc-table .pfc-sub td {
 	position: static;
