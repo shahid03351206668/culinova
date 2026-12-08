@@ -79,6 +79,11 @@ app_license = "mit"
 # 	"filters": "culinova.utils.jinja_filters"
 # }
 
+# Fixtures
+# --------
+# custom fields of this app, kept in culinova/fixtures/custom_field.json and synced on `bench migrate`
+fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "Culinova"]]}]
+
 # Installation
 # ------------
 

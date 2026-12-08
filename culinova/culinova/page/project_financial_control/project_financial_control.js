@@ -237,26 +237,31 @@ culinova.ProjectFinancialControl = class {
 			.finally(() => $body.removeClass("pfc-loading"));
 	}
 
-	detail_html({ columns, rows, summary = [] }) {
-		const esc = (text) => frappe.utils.escape_html(__(text));
-		const cls = (value, { fieldtype }) =>
-			(["Currency", "Int", "Percent"].includes(fieldtype) ? "text-right " : "") +
-			(fieldtype === "Currency" && value < 0 ? "pfc-neg" : "");
-
+	// the card's own table, then any extra tables it carries (each under its own title)
+	detail_html({ columns, rows, summary = [], more = [] }) {
 		const chips = summary
 			.map(
 				([label, value, type]) => `
 				<div class="pfc-chip">
-					<span>${esc(label)}</span>
+					<span>${this.esc(label)}</span>
 					<b class="${value < 0 ? "pfc-neg" : ""}">${this.fmt(value, type) || "&mdash;"}</b>
 				</div>`
 			)
 			.join("");
-		if (!rows.length) {
-			return `<div class="pfc-chips">${chips}</div><div class="pfc-empty text-muted text-center">${__("No records found")}</div>`;
-		}
 
-		const head = `<th class="pfc-idx">#</th>` + columns.map((c) => `<th class="${cls(0, c)}">${esc(c.label)}</th>`).join("");
+		return (
+			`<div class="pfc-chips">${chips}</div>${this.table_html(columns, rows)}` +
+			more.map((t) => `<div class="pfc-subtitle">${this.esc(t.title)}</div>${this.table_html(t.columns, t.rows)}`).join("")
+		);
+	}
+
+	table_html(columns, rows) {
+		if (!rows.length) return `<div class="pfc-empty text-muted text-center">${__("No records found")}</div>`;
+
+		const cls = (value, { fieldtype }) =>
+			(["Currency", "Int", "Percent"].includes(fieldtype) ? "text-right " : "") +
+			(fieldtype === "Currency" && value < 0 ? "pfc-neg" : "");
+		const head = `<th class="pfc-idx">#</th>` + columns.map((c) => `<th class="${cls(0, c)}">${this.esc(c.label)}</th>`).join("");
 		const body = rows
 			.map(
 				(row, i) =>
@@ -267,10 +272,13 @@ culinova.ProjectFinancialControl = class {
 			.join("");
 
 		return `
-			<div class="pfc-chips">${chips}</div>
 			<div class="pfc-scroll">
 				<table class="pfc-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
 			</div>`;
+	}
+
+	esc(text) {
+		return frappe.utils.escape_html(__(text));
 	}
 
 	fmt(value, type = "Currency", col, row) {

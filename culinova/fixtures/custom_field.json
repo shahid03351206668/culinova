@@ -1,0 +1,14 @@
+[
+ {
+  "doctype": "Custom Field",
+  "name": "Payment Term-payment_term_type",
+  "dt": "Payment Term",
+  "fieldname": "payment_term_type",
+  "label": "Payment Term Type",
+  "fieldtype": "Select",
+  "options": "\nAdvance\nDelivery\nInstallation\nTesting",
+  "insert_after": "payment_term_name",
+  "module": "Culinova",
+  "modified": "2026-12-08 21:00:00.000000"
+ }
+]

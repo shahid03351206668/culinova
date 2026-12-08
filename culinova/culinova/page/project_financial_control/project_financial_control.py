@@ -32,6 +32,8 @@ FIELDS = {
 	"margin": ("Margin", "Percent"),
 	"age": ("Invoice Age (Days)", "Int"),
 	"overdue": ("Days Overdue", "Int"),
+	"term": ("Payment Term", "Data"),
+	"completion": ("Completion", "Percent"),
 	**{
 		field: (label, "Currency")
 		for field, label in {
@@ -95,13 +97,14 @@ def _roll(events, size=None):
 def get_data(filters, card=None):
 	"""Headline (value, count and, for the profit card, margin) of every card, or one card with its detail rows."""
 	frappe.only_for(ROLES)
-	ctx = Ctx(frappe.parse_json(filters))
+	ctx = Ctx(frappe.parse_json(filters), detail=bool(card))
 
 	if card:
 		data = ctx.card(card)
-		for row in data["rows"]:
-			if "project" in row:
-				row["project_name"] = ctx.project_names.get(row["project"], "")
+		for table in (data, *data.get("more", [])):  # a card may carry extra tables below its own
+			for row in table["rows"]:
+				if "project" in row:
+					row["project_name"] = ctx.project_names.get(row["project"], "")
 		return {**data, "currency": ctx.currency}
 
 	cards = {}
@@ -115,10 +118,11 @@ class Ctx:
 	"""One dashboard request: resolves the project scope once and caches the datasets the cards share.
 
 	Money is in company currency. Revenue, cost and profit figures are net of tax;
-	cash, receivables and payables are gross.
+	cash, receivables, payables and the contract value card are gross.
 	"""
 
-	def __init__(self, filters):
+	def __init__(self, filters, detail=False):
+		self.detail = detail  # only a card's detail view builds its extra tables; the headline numbers skip them
 		self.today = today()
 		self.company = (
 			filters.get("company")
@@ -158,7 +162,8 @@ class Ctx:
 		"""Submitted sales orders, leaving out any that a newer amendment has replaced."""
 		return self.q("""
 			select 'Sales Order' as doctype, name, project, customer_name as party,
-				transaction_date as date, status, per_billed, base_net_total as amount
+				transaction_date as date, status, per_billed,
+				base_grand_total as amount, base_net_total as net
 			from `tabSales Order` so
 			where docstatus = 1 and project in %(projects)s
 				and not exists (
@@ -271,6 +276,82 @@ class Ctx:
 		return self._schedule("Purchase Order")
 
 	@cached_property
+	def payment_terms(self):
+		"""Every payment-schedule row of the sales orders: its title, how far its milestone is done, and its payment status.
+
+		What was actually received for an order (against the order itself or its invoices) is spread over
+		its rows in due-date order, the way `_schedule` spreads what is billed.
+		"""
+		rows = self.q("""
+			select o.name, o.project, o.customer_name as party, o.per_delivered, o.conversion_rate,
+				ps.payment_term, ps.invoice_portion, ps.payment_amount, pt.payment_term_type
+			from `tabSales Order` o
+			join `tabPayment Schedule` ps on ps.parent = o.name and ps.parenttype = 'Sales Order'
+			left join `tabPayment Term` pt on pt.name = ps.payment_term
+			where o.docstatus = 1 and o.project in %(projects)s
+				and not exists (select 1 from `tabSales Order` a where a.amended_from = o.name and a.docstatus < 2)
+			order by o.transaction_date desc, o.name, ps.due_date, ps.idx""")
+		if not rows:
+			return []
+
+		orders = tuple({r.name for r in rows})
+		received = {
+			r.name: flt(r.amount)
+			for r in self.q(
+				"""
+				select x.so as name, sum(ref.allocated_amount) as amount
+				from `tabPayment Entry Reference` ref
+				join `tabPayment Entry` pe on pe.name = ref.parent and pe.docstatus = 1 and pe.payment_type = 'Receive'
+				join (
+					select name as so, name as doc, 'Sales Order' as dt from `tabSales Order` where name in %(orders)s
+					union
+					select distinct sales_order, parent, 'Sales Invoice' from `tabSales Invoice Item`
+					where docstatus = 1 and sales_order in %(orders)s
+				) x on x.dt = ref.reference_doctype and x.doc = ref.reference_name
+				group by x.so""",
+				orders=orders,
+			)
+		}
+		installation = tuple({r.name for r in rows if r.payment_term_type == "Installation"})
+		installed = {
+			r.name: flt(r.installed) / flt(r.delivered) * 100 if flt(r.delivered) else 0
+			for r in (
+				self.q(
+					"""
+					select against_sales_order as name, sum(installed_qty) as installed, sum(qty) as delivered
+					from `tabDelivery Note Item`
+					where docstatus = 1 and against_sales_order in %(orders)s
+					group by against_sales_order""",
+					orders=installation,
+				)
+				if installation
+				else []
+			)
+		}
+
+		out = []
+		for r in rows:
+			amount = flt(r.payment_amount) * flt(r.conversion_rate or 1)
+			cleared = min(received.get(r.name, 0), amount)
+			received[r.name] = received.get(r.name, 0) - cleared
+			kind = r.payment_term_type
+			status = "Paid" if cleared >= amount - 0.005 else "Partially Due" if cleared > 0 else "Not Due"
+			out.append(
+				frappe._dict(
+					doctype="Sales Order",
+					name=r.name,
+					project=r.project,
+					party=r.party,
+					term=f"{round(flt(r.invoice_portion), 2):g}% {kind or r.payment_term or ''}".strip(),
+					amount=amount,
+					# only these two milestones are tracked in ERPNext; Advance and Testing have no completion
+					completion={"Delivery": flt(r.per_delivered), "Installation": installed.get(r.name, 0)}.get(kind),
+					status=_(status),
+				)
+			)
+		return out
+
+	@cached_property
 	def commitments(self):
 		"""Open purchase orders: net value not yet invoiced."""
 		return self.q("""
@@ -349,14 +430,15 @@ class Ctx:
 	def by_project(self):
 		"""Contract value, cost and the resulting profit per project."""
 		rows = defaultdict(lambda: dict.fromkeys(("contract", "actual", "committed", "estimated"), 0))
-		for key, data in (
-			("contract", self.orders),
-			("actual", self.costs),
-			("committed", self.commitments),
-			("estimated", self.estimates),
+		# profit compares like with like, so the contract counts at its net (tax-free) value
+		for key, data, field in (
+			("contract", self.orders, "net"),
+			("actual", self.costs, "amount"),
+			("committed", self.commitments, "amount"),
+			("estimated", self.estimates, "amount"),
 		):
 			for r in data:
-				rows[r.project][key] += flt(r.amount)
+				rows[r.project][key] += flt(r[field])
 
 		out = []
 		for project, v in rows.items():
@@ -410,7 +492,10 @@ class Ctx:
 	def card_contract_value(self):
 		return self._card(
 			self.orders,
-			cols("name", "date", "party", "project", "status", "per_billed", "amount", party="Customer", amount="Contract Value (Net)"),
+			cols(
+				"name", "date", "party", "project", "status", "per_billed", "net", "amount",
+				party="Customer", net="Net Amount", amount="Contract Value (Grand Total)",
+			),
 		)
 
 	def card_invoiced_revenue(self):
@@ -430,7 +515,19 @@ class Ctx:
 		return self._open([r for r in self.receivables if r.overdue <= 0], "Customer")  # due date today or later
 
 	def card_receivable_overdue(self):
-		return self._overdue(self.receivables, "Customer")
+		card = self._overdue(self.receivables, "Customer")
+		if self.detail:
+			card["more"] = [
+				{
+					"title": "Sales Order Payment Terms",
+					"rows": self.payment_terms,
+					"columns": cols(
+						"project", "name", "party", "term", "amount", "completion", "status",
+						party="Customer", name="Sales Order", amount="Term Amount",
+					),
+				}
+			]
+		return card
 
 	def card_receivable_upcoming(self):
 		return self._upcoming(self.receivables, self.so_schedule, "Customer")
@@ -491,10 +588,13 @@ class Ctx:
 		t = self.totals
 		return self._card(
 			self.by_project,
-			cols("project", "contract", "actual", "committed", "estimated", "final_cost", "profit", "margin"),
+			cols(
+				"project", "contract", "actual", "committed", "estimated", "final_cost", "profit", "margin",
+				contract="Contract Value (Net)",
+			),
 			key="profit",
 			summary=[
-				("Contract Value", t["contract"]),
+				("Contract Value (Net)", t["contract"]),
 				("Estimated Final Cost", t["final_cost"]),
 				("Expected Profit", t["profit"]),
 				("Margin", t["margin"], "Percent"),

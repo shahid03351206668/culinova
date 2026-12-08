@@ -229,6 +229,13 @@
 	font-variant-numeric: tabular-nums;
 }
 
+.pfc-subtitle {
+	margin: var(--margin-xl, 24px) 0 var(--margin-md, 12px);
+	font-size: var(--text-lg, 15px);
+	font-weight: 600;
+	text-align: center;
+}
+
 .pfc-scroll {
 	max-height: 70vh;
 	overflow: auto;
