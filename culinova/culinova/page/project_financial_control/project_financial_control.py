@@ -17,6 +17,7 @@ FIELDS = {
 	"doctype": ("Type", "Data"),
 	"name": ("Document", "Doc"),  # links to the row's own doctype
 	"project": ("Project", "Link", "Project"),
+	"project_name": ("Project Name", "Data"),
 	"account": ("Account", "Link", "Account"),
 	"party": ("Party", "Data"),
 	"date": ("Date", "Date"),
@@ -57,9 +58,12 @@ FIELDS = {
 
 
 def cols(*fields, **labels):
-	"""Column definitions for the detail table; `labels` overrides the default label of a field."""
+	"""Column definitions for the detail table; `labels` overrides the default label of a field.
+
+	A project column is always followed by the project's name.
+	"""
 	out = []
-	for field in fields:
+	for field in [g for f in fields for g in ((f, "project_name") if f == "project" else (f,))]:
 		label, fieldtype, *options = FIELDS[field]
 		out.append(
 			{
@@ -94,7 +98,11 @@ def get_data(filters, card=None):
 	ctx = Ctx(frappe.parse_json(filters))
 
 	if card:
-		return {**ctx.card(card), "currency": ctx.currency}
+		data = ctx.card(card)
+		for row in data["rows"]:
+			if "project" in row:
+				row["project_name"] = ctx.project_names.get(row["project"], "")
+		return {**data, "currency": ctx.currency}
 
 	cards = {}
 	for key in CARDS:
@@ -125,7 +133,9 @@ class Ctx:
 			scope["customer"] = filters["customer"]
 		if filters.get("project"):
 			scope["name"] = filters["project"]
-		self.projects = tuple(frappe.get_all("Project", filters=scope, pluck="name"))
+		projects = frappe.get_all("Project", filters=scope, fields=["name", "project_name"])
+		self.project_names = {p.name: p.project_name for p in projects}
+		self.projects = tuple(self.project_names)
 		self.currency = frappe.get_cached_value("Company", self.company, "default_currency")
 		# the "estimated additional cost" typed on the page; it belongs to the selected project
 		self.estimate = flt(filters.get("estimate")) if filters.get("project") else 0

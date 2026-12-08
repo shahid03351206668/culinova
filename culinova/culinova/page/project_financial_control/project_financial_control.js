@@ -46,20 +46,20 @@ culinova.ProjectFinancialControl = class {
 			],
 		],
 		[
-			__("Forecast and profitability"),
-			[
-				["future_payments", __("Expected future payments"), __("payments")],
-				["cost_to_complete", __("Cost to complete"), __("lines")],
-				["expected_profit", __("Expected final profit and margin"), __("projects")],
-			],
-		],
-		[
 			__("Cash and funding"),
 			[
 				["cash_flow", __("Project cash flow"), __("months")],
 				["funding_gap", __("Funding gap"), __("deficit days"), "danger"],
 				["cash_position", __("Company cash position"), __("accounts")],
 				["cash_allocation", __("Cash allocation across projects"), __("projects")],
+			],
+		],
+		[
+			__("Forecast and profitability"),
+			[
+				["future_payments", __("Expected future payments"), __("payments")],
+				["cost_to_complete", __("Cost to complete"), __("lines")],
+				["expected_profit", __("Expected final profit and margin"), __("projects")],
 			],
 		],
 	];
@@ -161,24 +161,13 @@ culinova.ProjectFinancialControl = class {
 		this.$panel = $(`
 			<div class="pfc-panel">
 				<div class="pfc-panel-head">
-					<div>
-						<div class="pfc-panel-title">${__("Details")}</div>
-						<div class="pfc-panel-sub text-muted"></div>
-					</div>
-					<input type="search" class="form-control input-sm pfc-search" placeholder="${__("Search")}" />
+					<div class="pfc-panel-title">${__("Details")}</div>
+					<div class="pfc-panel-sub text-muted"></div>
 				</div>
 				<div class="pfc-panel-body">
 					<div class="pfc-empty text-muted text-center">${__("Select a card above to see its records here")}</div>
 				</div>
 			</div>`).appendTo(this.$body);
-
-		this.$panel.find(".pfc-search").hide().on(
-			"input",
-			frappe.utils.debounce((e) => {
-				const query = e.target.value.toLowerCase();
-				this.$panel.find("tbody tr").each((_, tr) => (tr.hidden = !!query && !tr.textContent.toLowerCase().includes(query)));
-			}, 150)
-		);
 	}
 
 	// ignores answers that a newer request of the same kind has overtaken
@@ -238,8 +227,11 @@ culinova.ProjectFinancialControl = class {
 		this.fetch("detail", { card: key })
 			.then((data) => {
 				this.currency = data.currency;
-				this.$panel.find(".pfc-panel-sub").text(`${this.fmt(data.value)} · ${data.count} ${unit}`);
-				this.$panel.find(".pfc-search").val("").toggle(data.rows.length > 0);
+				// the amount is isolated so a right-to-left currency symbol (ر.س) can't reorder the count after it
+				this.$panel
+					.find(".pfc-panel-sub")
+					.empty()
+					.append($("<bdi>").text(this.fmt(data.value)), document.createTextNode(` · ${data.count} ${unit}`));
 				$body.html(this.detail_html(data));
 			})
 			.finally(() => $body.removeClass("pfc-loading"));
@@ -264,11 +256,11 @@ culinova.ProjectFinancialControl = class {
 			return `<div class="pfc-chips">${chips}</div><div class="pfc-empty text-muted text-center">${__("No records found")}</div>`;
 		}
 
-		const head = columns.map((c) => `<th class="${cls(0, c)}">${esc(c.label)}</th>`).join("");
+		const head = `<th class="pfc-idx">#</th>` + columns.map((c) => `<th class="${cls(0, c)}">${esc(c.label)}</th>`).join("");
 		const body = rows
 			.map(
-				(row) =>
-					`<tr>${columns
+				(row, i) =>
+					`<tr><td class="pfc-idx">${i + 1}</td>${columns
 						.map((c) => `<td class="${cls(row[c.fieldname], c)}">${this.fmt(row[c.fieldname], c.fieldtype, c, row)}</td>`)
 						.join("")}</tr>`
 			)

@@ -175,11 +175,8 @@
 }
 
 .pfc-panel-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--margin-md, 12px);
 	padding: var(--padding-md, 12px) var(--padding-lg, 16px);
+	text-align: center;
 	border-bottom: 1px solid var(--border-color);
 }
 
@@ -191,10 +188,6 @@
 .pfc-panel-sub {
 	font-size: var(--text-sm, 12px);
 	font-variant-numeric: tabular-nums;
-}
-
-.pfc-search {
-	max-width: 240px;
 }
 
 .pfc-panel-body {
@@ -209,6 +202,7 @@
 .pfc-chips {
 	display: flex;
 	flex-wrap: wrap;
+	justify-content: center;
 	gap: 8px;
 	margin-bottom: var(--margin-md, 12px);
 }
@@ -267,6 +261,12 @@
 
 .pfc-table td {
 	font-variant-numeric: tabular-nums;
+}
+
+.pfc-table .pfc-idx {
+	width: 1%;
+	color: var(--text-muted);
+	text-align: right;
 }
 
 .pfc-table tbody tr:last-child td {
