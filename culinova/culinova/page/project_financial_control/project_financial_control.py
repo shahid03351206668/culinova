@@ -427,7 +427,7 @@ class Ctx:
 		return self._open(self.receivables, "Customer")
 
 	def card_receivable_due(self):
-		return self._open([r for r in self.receivables if r.overdue >= 0], "Customer")
+		return self._open([r for r in self.receivables if r.overdue <= 0], "Customer")  # due date today or later
 
 	def card_receivable_overdue(self):
 		return self._overdue(self.receivables, "Customer")
@@ -455,7 +455,7 @@ class Ctx:
 		return self._open(self.payables, "Supplier")
 
 	def card_payable_due(self):
-		return self._open([r for r in self.payables if r.overdue >= 0], "Supplier")
+		return self._open([r for r in self.payables if r.overdue <= 0], "Supplier")  # due date today or later
 
 	def card_payable_overdue(self):
 		return self._overdue(self.payables, "Supplier")
