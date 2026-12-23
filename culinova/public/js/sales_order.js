@@ -34,13 +34,35 @@ Object.assign(culinova.payment_terms, {
 		let syncing = false;
 		let dialog;
 
-		const set_row = (control, fieldname, value) => {
-			const field = control.grid_row && control.grid_row.on_grid_fields_dict[fieldname];
-			control.doc[fieldname] = value;
-			if (field) field.set_value(value);
-			else if (control.grid_row) control.grid_row.refresh_field(fieldname);
+		// The grid calls onchange with a different `this` depending on the Frappe version (the field, the grid
+		// row, or nothing useful), so find the row from whatever we are given, or from the cell being edited.
+		const row_of = (ctx) => {
+			if (ctx && ctx.grid_row) return ctx.grid_row;
+			if (ctx && ctx.on_grid_fields_dict) return ctx;
+			return $(document.activeElement).closest(".grid-row").data("grid_row") || null;
+		};
+		const get_cell = (row, fieldname) => {
+			const field = row.on_grid_fields_dict && row.on_grid_fields_dict[fieldname];
+			return field && field.get_value ? field.get_value() : row.doc[fieldname];
+		};
+		const set_cell = (row, fieldname, value) => {
+			row.doc[fieldname] = value;
+			const field = row.on_grid_fields_dict && row.on_grid_fields_dict[fieldname];
+			if (field && field.set_input) field.set_input(value);
+			if (row.refresh_field) row.refresh_field(fieldname);
 		};
 		const amount_of = (portion) => flt((ctx.total * flt(portion)) / 100, ctx.precision);
+		const portion_of = (amount) => (ctx.total ? flt((flt(amount) / ctx.total) * 100, 9) : 0);
+		// change several cells of a row without the changes triggering each other
+		const update_row = (row, values) => {
+			syncing = true;
+			try {
+				Object.entries(values).forEach(([fieldname, value]) => set_cell(row, fieldname, value));
+			} finally {
+				syncing = false;
+			}
+			refresh_summary();
+		};
 
 		const refresh_summary = () => {
 			const data = (dialog.get_value("payment_schedule") || []).filter((r) => r);
@@ -105,18 +127,20 @@ Object.assign(culinova.payment_terms, {
 							in_list_view: 1,
 							columns: 2,
 							onchange() {
-								const control = this;
-								if (!control.get_value()) return;
+								const row = row_of(this);
+								if (!row || syncing) return;
+								const term = get_cell(row, "payment_term");
+								if (!term) return;
 								frappe.db
-									.get_value("Payment Term", control.get_value(), ["invoice_portion", "description"])
+									.get_value("Payment Term", term, ["invoice_portion", "description"])
 									.then(({ message }) => {
 										if (!message) return;
-										if (!control.doc.description && message.description) {
-											set_row(control, "description", message.description);
+										const values = { description: message.description || "" };
+										if (flt(message.invoice_portion)) {
+											values.invoice_portion = flt(message.invoice_portion);
+											values.payment_amount = amount_of(message.invoice_portion);
 										}
-										if (!flt(control.doc.invoice_portion) && message.invoice_portion) {
-											set_row(control, "invoice_portion", message.invoice_portion);
-										}
+										update_row(row, values);
 									});
 							},
 						},
@@ -134,7 +158,7 @@ Object.assign(culinova.payment_terms, {
 							in_list_view: 1,
 							reqd: 1,
 							columns: 2,
-							onchange: refresh_summary,
+							onchange: () => setTimeout(refresh_summary, 100),
 						},
 						{
 							fieldtype: "Percent",
@@ -144,11 +168,9 @@ Object.assign(culinova.payment_terms, {
 							reqd: 1,
 							columns: 2,
 							onchange() {
-								if (syncing) return;
-								syncing = true;
-								set_row(this, "payment_amount", amount_of(this.get_value()));
-								syncing = false;
-								refresh_summary();
+								const row = row_of(this);
+								if (!row || syncing) return;
+								update_row(row, { payment_amount: amount_of(get_cell(row, "invoice_portion")) });
 							},
 						},
 						{
@@ -160,12 +182,9 @@ Object.assign(culinova.payment_terms, {
 							reqd: 1,
 							columns: 2,
 							onchange() {
-								if (syncing) return;
-								syncing = true;
-								const pct = ctx.total ? (flt(this.get_value()) / ctx.total) * 100 : 0;
-								set_row(this, "invoice_portion", flt(pct, 9));
-								syncing = false;
-								refresh_summary();
+								const row = row_of(this);
+								if (!row || syncing) return;
+								update_row(row, { invoice_portion: portion_of(get_cell(row, "payment_amount")) });
 							},
 						},
 					],
