@@ -64,6 +64,28 @@ Object.assign(culinova.payment_terms, {
 			refresh_summary();
 		};
 
+		const apply_portion = (row, portion) => {
+			row.doc.invoice_portion = flt(portion);
+			update_row(row, { payment_amount: amount_of(portion) });
+		};
+		const apply_amount = (row, amount) => {
+			row.doc.payment_amount = flt(amount);
+			update_row(row, { invoice_portion: portion_of(amount) });
+		};
+		const apply_term = (row, term) => {
+			if (!term) return;
+			row.doc.payment_term = term;
+			frappe.db.get_value("Payment Term", term, ["invoice_portion", "description"]).then(({ message }) => {
+				if (!message) return;
+				const values = { description: message.description || "" };
+				if (flt(message.invoice_portion)) {
+					values.invoice_portion = flt(message.invoice_portion);
+					values.payment_amount = amount_of(message.invoice_portion);
+				}
+				update_row(row, values);
+			});
+		};
+
 		const refresh_summary = () => {
 			const data = (dialog.get_value("payment_schedule") || []).filter((r) => r);
 			const portion = data.reduce((a, r) => a + flt(r.invoice_portion), 0);
@@ -128,20 +150,7 @@ Object.assign(culinova.payment_terms, {
 							columns: 2,
 							onchange() {
 								const row = row_of(this);
-								if (!row || syncing) return;
-								const term = get_cell(row, "payment_term");
-								if (!term) return;
-								frappe.db
-									.get_value("Payment Term", term, ["invoice_portion", "description"])
-									.then(({ message }) => {
-										if (!message) return;
-										const values = { description: message.description || "" };
-										if (flt(message.invoice_portion)) {
-											values.invoice_portion = flt(message.invoice_portion);
-											values.payment_amount = amount_of(message.invoice_portion);
-										}
-										update_row(row, values);
-									});
+								if (row && !syncing) apply_term(row, get_cell(row, "payment_term"));
 							},
 						},
 						{
@@ -170,7 +179,7 @@ Object.assign(culinova.payment_terms, {
 							onchange() {
 								const row = row_of(this);
 								if (!row || syncing) return;
-								update_row(row, { payment_amount: amount_of(get_cell(row, "invoice_portion")) });
+								apply_portion(row, get_cell(row, "invoice_portion"));
 							},
 						},
 						{
@@ -184,7 +193,7 @@ Object.assign(culinova.payment_terms, {
 							onchange() {
 								const row = row_of(this);
 								if (!row || syncing) return;
-								update_row(row, { invoice_portion: portion_of(get_cell(row, "payment_amount")) });
+								apply_amount(row, get_cell(row, "payment_amount"));
 							},
 						},
 					],
@@ -225,6 +234,30 @@ Object.assign(culinova.payment_terms, {
 
 		dialog.show();
 		refresh_summary();
+		// Calculate while typing: listen to the inputs themselves, as the grid's own change event only fires
+		// when the cell loses focus (or not at all, in some versions).
+		const grid = dialog.fields_dict.payment_schedule.grid;
+		const row_of_input = ($input) => {
+			const $row = $input.closest(".grid-row");
+			return $row.data("grid_row") || grid.grid_rows[cint($row.attr("data-idx")) - 1] || null;
+		};
+		const typed = ($input, fieldname) => {
+			const field = row_of_input($input) && row_of_input($input).on_grid_fields_dict[fieldname];
+			return field && field.parse ? field.parse($input.val()) : flt($input.val());
+		};
+		$(grid.wrapper).on("input keyup change", "input[data-fieldname]", function () {
+			const $input = $(this);
+			const fieldname = $input.attr("data-fieldname");
+			const row = row_of_input($input);
+			if (!row || syncing) return;
+			if (fieldname === "invoice_portion") apply_portion(row, typed($input, fieldname));
+			else if (fieldname === "payment_amount") apply_amount(row, typed($input, fieldname));
+		});
+		$(grid.wrapper).on("change awesomplete-selectcomplete", "input[data-fieldname='payment_term']", function () {
+			const row = row_of_input($(this));
+			if (row && !syncing) apply_term(row, $(this).val());
+		});
+
 		// the grid has no event for added or removed rows, so look at its buttons
 		$(dialog.fields_dict.payment_schedule.grid.wrapper).on("click", "button, .btn, .grid-row-check", () =>
 			setTimeout(refresh_summary, 150)
