@@ -1,0 +1,13 @@
+[
+ {
+  "doctype": "Property Setter",
+  "name": "Sales Order-main-track_changes",
+  "doc_type": "Sales Order",
+  "doctype_or_field": "DocType",
+  "property": "track_changes",
+  "property_type": "Check",
+  "value": "1",
+  "module": "Culinova",
+  "modified": "2026-12-23 12:00:00.000000"
+ }
+]

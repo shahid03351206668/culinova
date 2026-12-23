@@ -82,7 +82,14 @@ app_license = "mit"
 # Fixtures
 # --------
 # custom fields of this app, kept in culinova/fixtures/custom_field.json and synced on `bench migrate`
-fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "Culinova"]]}]
+fixtures = [
+	{"dt": "Custom Field", "filters": [["module", "=", "Culinova"]]},
+	{"dt": "Property Setter", "filters": [["module", "=", "Culinova"]]},
+]
+
+# Update Payment Terms button on submitted Sales Orders
+doctype_js = {"Sales Order": "public/js/sales_order.js"}
+boot_session = "culinova.boot.boot_session"
 
 # Installation
 # ------------
