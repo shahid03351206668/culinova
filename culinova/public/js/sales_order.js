@@ -258,6 +258,26 @@ Object.assign(culinova.payment_terms, {
 			if (row && !syncing) apply_term(row, $(this).val());
 		});
 
+		// Clicking anywhere outside the table commits the cell being edited and puts every row back to its
+		// plain (not editing) look, with the saved values and the totals up to date.
+		const close_editing = () => {
+			const active = document.activeElement;
+			if (active && $(active).closest(grid.wrapper).length) active.blur();
+			setTimeout(() => {
+				grid.grid_rows.forEach((row) => {
+					if (!row.doc) return;
+					["payment_term", "description", "due_date", "invoice_portion", "payment_amount"].forEach(
+						(fieldname) => row.refresh_field && row.refresh_field(fieldname)
+					);
+					if (row.toggle_editable_row) row.toggle_editable_row(false);
+				});
+				refresh_summary();
+			}, 60);
+		};
+		dialog.$wrapper.on("mousedown", (e) => {
+			if (!$(e.target).closest(grid.wrapper).length) close_editing();
+		});
+
 		// the grid has no event for added or removed rows, so look at its buttons
 		$(dialog.fields_dict.payment_schedule.grid.wrapper).on("click", "button, .btn, .grid-row-check", () =>
 			setTimeout(refresh_summary, 150)
