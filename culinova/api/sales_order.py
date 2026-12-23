@@ -99,12 +99,6 @@ def _validate(doc, rows, basis, precision):
 			frappe.throw(_("Row {0}: Payment % must be greater than 0 and at most 100.").format(i))
 		if amount <= 0:
 			frappe.throw(_("Row {0}: Payment Amount must be greater than 0.").format(i))
-		if abs(flt(basis * portion / 100, precision) - amount) > settings.AMOUNT_TOLERANCE:
-			frappe.throw(
-				_("Row {0}: Payment Amount {1} does not match {2}% of the order total.").format(
-					i, fmt_money(amount, currency=doc.currency), flt(portion, 4)
-				)
-			)
 
 	total_portion = sum(flt(r.get("invoice_portion")) for r in rows)
 	if abs(total_portion - 100) > settings.PORTION_TOLERANCE:

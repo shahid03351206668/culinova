@@ -38,6 +38,7 @@ Object.assign(culinova.payment_terms, {
 			const field = control.grid_row && control.grid_row.on_grid_fields_dict[fieldname];
 			control.doc[fieldname] = value;
 			if (field) field.set_value(value);
+			else if (control.grid_row) control.grid_row.refresh_field(fieldname);
 		};
 		const amount_of = (portion) => flt((ctx.total * flt(portion)) / 100, ctx.precision);
 
@@ -102,7 +103,7 @@ Object.assign(culinova.payment_terms, {
 							label: __("Payment Term"),
 							options: "Payment Term",
 							in_list_view: 1,
-							columns: 3,
+							columns: 2,
 							onchange() {
 								const control = this;
 								if (!control.get_value()) return;
@@ -124,7 +125,7 @@ Object.assign(culinova.payment_terms, {
 							fieldname: "description",
 							label: __("Description"),
 							in_list_view: 1,
-							columns: 3,
+							columns: 2,
 						},
 						{
 							fieldtype: "Date",
