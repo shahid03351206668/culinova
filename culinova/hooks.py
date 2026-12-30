@@ -90,7 +90,7 @@ fixtures = [
 # Update Payment Terms button on submitted Sales Orders
 doctype_js = {"Sales Order": "public/js/sales_order.js"}
 # keeps the print page working while print_designer and Frappe are on versions that do not match
-page_js = {"print": "public/js/print_fix.js"}
+# page_js = {"print": "public/js/print_fix.js"}
 boot_session = "culinova.boot.boot_session"
 
 # Installation

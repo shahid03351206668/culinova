@@ -9,18 +9,21 @@
   "sales_order",
   "customer",
   "customer_name",
+  "project",
   "column_break_header",
   "visit_date",
-  "project",
   "company",
   "letter_head",
   "amended_from",
   "section_items",
   "items",
+  "section_totals",
   "total_so_qty",
+  "column_break_passed",
   "total_passed_qty",
   "column_break_totals",
   "total_handed_over_qty",
+  "column_break_open",
   "open_issues",
   "section_issues",
   "issues",
@@ -35,6 +38,8 @@
   "warranty_na_reason",
   "section_signatures",
   "culinova_representative",
+  "column_break_representative",
+  "section_sign_pads",
   "culinova_representative_name",
   "culinova_signature",
   "culinova_sign_date",
@@ -68,6 +73,16 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Customer Name",
+   "read_only": 1,
+   "depends_on": "eval:doc.customer_name != doc.customer"
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Project",
+   "options": "Project",
    "read_only": 1
   },
   {
@@ -81,15 +96,6 @@
    "in_list_view": 1,
    "label": "Visit Date",
    "reqd": 1
-  },
-  {
-   "fieldname": "project",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Project",
-   "options": "Project",
-   "read_only": 1
   },
   {
    "fieldname": "company",
@@ -124,7 +130,12 @@
    "fieldname": "items",
    "fieldtype": "Table",
    "label": "Items",
-   "options": "Final Project Handover Item"
+   "options": "Final Project Handover Item",
+   "description": "Tick rows and press Mark Selected as Passed, or open a row with the pencil icon to record its result and remarks."
+  },
+  {
+   "fieldname": "section_totals",
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "total_so_qty",
@@ -132,6 +143,10 @@
    "label": "SO Qty",
    "no_copy": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "column_break_passed",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "total_passed_qty",
@@ -150,6 +165,10 @@
    "label": "Handed Over",
    "no_copy": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "column_break_open",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "open_issues",
@@ -234,6 +253,14 @@
    "options": "User"
   },
   {
+   "fieldname": "column_break_representative",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "section_sign_pads",
+   "fieldtype": "Section Break"
+  },
+  {
    "fetch_from": "culinova_representative.full_name",
    "fetch_if_empty": 1,
    "fieldname": "culinova_representative_name",
@@ -277,7 +304,7 @@
  "index_web_pages_for_search": 0,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-30 12:00:00.000000",
+ "modified": "2026-12-30 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Culinova",
  "name": "Final Project Handover",
