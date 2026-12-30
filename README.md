@@ -27,6 +27,12 @@ On a submitted Sales Order use **Create > Final Project Handover**.
 Run `bench migrate` after deploying. Tests (on a test site):
 `bench --site <site> run-tests --module culinova.culinova.doctype.final_project_handover.test_final_project_handover`
 
+#### Print page fix
+
+`culinova/public/js/print_fix.js` stops every print page staying blank when the installed `print_designer` app
+does not match the Frappe version. Remove it (and `page_js` in `hooks.py`) once the two match. After deploying,
+run `bench clear-cache` and `bench restart`, then hard-refresh the browser.
+
 #### License
 
 mit
