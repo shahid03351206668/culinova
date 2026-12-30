@@ -12,14 +12,8 @@ test_ignore = ["Sales Order", "Customer", "Project", "Company", "Item", "User", 
 SIGNATURE = "data:image/png;base64,iVBORw0KGgo="
 
 
-def order_line(so_detail="a", so_qty=2, installed_qty=2, requires_installation=1):
-	return frappe._dict(
-		so_detail=so_detail,
-		item_code="ITEM-" + so_detail,
-		so_qty=so_qty,
-		installed_qty=installed_qty,
-		requires_installation=requires_installation,
-	)
+def order_line(so_detail="a", so_qty=2):
+	return frappe._dict(so_detail=so_detail, item_code="ITEM-" + so_detail, so_qty=so_qty)
 
 
 def handover(row=None, **values):
@@ -81,9 +75,6 @@ class TestFinalProjectHandover(FrappeTestCase):
 
 	def test_rows_must_match_the_order(self):
 		self.assert_blocked(handover(), "no longer match", [order_line(), order_line("b")])
-
-	def test_installation_must_be_complete(self):
-		self.assert_blocked(handover(), "installed 1 of 2", [order_line(installed_qty=1)])
 
 	def test_totals_count_not_applicable_items_as_handed_over(self):
 		doc = handover()

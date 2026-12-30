@@ -14,8 +14,8 @@ and as a timeline comment with the reason. Run `bench migrate` after deploying.
 Testing, commissioning and the customer's sign-off for a whole Sales Order, on one document (no partial handover).
 On a submitted Sales Order use **Create > Final Project Handover**.
 
-- **Creation** needs submitted Installation Notes (through Delivery Notes) covering every stock item and product
-  bundle. Other lines start as N/A and need a reason. There is one handover per Sales Order.
+- **Creation** does not check installation yet: how to identify installable items is still to be agreed. All
+  lines start as Pending. There is one handover per Sales Order.
 - **Area and POS** come from the Sales Order Item fields `custom_area` and `custom_pos`. Where the order leaves
   them blank they can be typed in; they are optional.
 - **Submission** is refused while a test is Pending or Fail, T&C Qty differs from SO Qty, an issue is open,

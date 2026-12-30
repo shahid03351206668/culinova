@@ -1,8 +1,10 @@
 """Final Project Handover: testing, commissioning and the customer's final sign-off for one Sales Order.
 
-It is created from a submitted Sales Order once submitted Installation Notes cover every item that needs
-installing. What comes from the order is read from the order again on every save, and submission is refused
-until the handover is complete (see get_submission_errors).
+It is created from a submitted Sales Order. What comes from the order is read from the order again on every
+save, and submission is refused until the handover is complete (see get_submission_errors).
+
+Installation is not checked: how to tell which items are installable is still to be agreed. The quantity on
+submitted Installation Notes is shown on each row for information only.
 """
 
 from collections import Counter
@@ -29,7 +31,6 @@ class FinalProjectHandover(Document):
 		self.clear_signatures_carried_by_amendment()
 		# the Sales Order button checks this already; a handover created by hand must pass it too
 		_check_order_status(_get_order(self.sales_order))
-		_check_installed(get_order_lines(_get_order(self.sales_order)))
 
 	def validate(self):
 		# lock the order, so two people cannot create a handover for it at the same time
@@ -88,7 +89,6 @@ class FinalProjectHandover(Document):
 				"item_name",
 				"so_qty",
 				"installed_qty",
-				"requires_installation",
 				"area_from_so",
 				"pos_from_so",
 			):
@@ -127,7 +127,6 @@ class FinalProjectHandover(Document):
 
 		if not rows or Counter(row.so_detail for row in rows) != Counter(line.so_detail for line in lines):
 			errors.append(_("The items no longer match the Sales Order. Use Refresh from Sales Order."))
-		errors.extend(_not_installed_message(line) for line in _get_uninstalled(lines))
 
 		for row in rows:
 			label = _row_label(row)
@@ -207,7 +206,6 @@ def make_final_project_handover(source_name, target_doc=None):
 	_check_order_status(order)
 	_check_no_other_handover(order.name)
 	lines = get_order_lines(order)
-	_check_installed(lines)
 
 	doc = frappe.new_doc(DOCTYPE)
 	doc.update(
@@ -243,7 +241,6 @@ def get_order_lines(order):
 				item_name=item.item_name,
 				so_qty=flt(item.qty),
 				installed_qty=flt(flt(installed.get(item.name)) / (flt(item.conversion_factor) or 1), 6),
-				requires_installation=int(_requires_installation(item.item_code)),
 				area=area,
 				pos=pos,
 				area_from_so=int(bool(area)),
@@ -275,14 +272,6 @@ def _check_no_other_handover(sales_order, name=None):
 		frappe.throw(_("Sales Order {0} already has the handover {1}.").format(sales_order, other))
 
 
-def _requires_installation(item_code):
-	"""Stock items and product bundles are installed; services, delivery charges and the like are not."""
-	return bool(
-		frappe.db.get_value("Item", item_code, "is_stock_item")
-		or frappe.db.exists("Product Bundle", {"new_item_code": item_code})
-	)
-
-
 def _get_installed_stock_qty(sales_order):
 	"""Installed quantity (in stock UOM) per Sales Order line, from submitted Installation Notes.
 
@@ -302,34 +291,9 @@ def _get_installed_stock_qty(sales_order):
 	)
 
 
-def _get_uninstalled(lines):
-	return [
-		line
-		for line in lines
-		if line.requires_installation and line.installed_qty < line.so_qty - QTY_TOLERANCE
-	]
-
-
-def _not_installed_message(line):
-	return _("{0}: installed {1} of {2}.").format(
-		escape_html(line.item_code), _qty(line.installed_qty), _qty(line.so_qty)
-	)
-
-
-def _check_installed(lines):
-	pending = _get_uninstalled(lines)
-	if pending:
-		frappe.throw(
-			"<br>".join(_not_installed_message(line) for line in pending),
-			title=_("Installation is not complete (submitted Installation Notes)"),
-		)
-
-
 def _new_row(line):
 	row = dict(line)
-	# what is not installed (services and the like) starts as N/A and needs a reason
-	status = "Pending" if line.requires_installation else "N/A"
-	row.update(testing=status, commissioning=status, tc_qty=0)
+	row.update(testing="Pending", commissioning="Pending", tc_qty=0)
 	return row
 
 

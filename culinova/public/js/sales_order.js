@@ -285,8 +285,7 @@ Object.assign(culinova.payment_terms, {
 	},
 });
 
-// Final Project Handover: open the order's handover, or create it once installation is complete
-// (the server checks that, and lists what is still missing).
+// Final Project Handover: open the order's handover, or create one.
 frappe.provide("culinova.final_handover");
 
 culinova.final_handover.add_button = (frm) => {
