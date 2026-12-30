@@ -1,0 +1,167 @@
+{
+ "actions": [],
+ "creation": "2026-12-30 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "item_code",
+  "item_name",
+  "so_qty",
+  "installed_qty",
+  "column_break_position",
+  "area",
+  "pos",
+  "section_result",
+  "testing",
+  "commissioning",
+  "tc_qty",
+  "column_break_result",
+  "remarks",
+  "na_reason",
+  "so_detail",
+  "requires_installation",
+  "area_from_so",
+  "pos_from_so"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Item Code",
+   "options": "Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "fieldname": "so_qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "SO Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "installed_qty",
+   "fieldtype": "Float",
+   "label": "Installed Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_position",
+   "fieldtype": "Column Break"
+  },
+  {
+   "columns": 1,
+   "fieldname": "area",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Area",
+   "read_only_depends_on": "eval:doc.area_from_so"
+  },
+  {
+   "columns": 1,
+   "fieldname": "pos",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "POS",
+   "read_only_depends_on": "eval:doc.pos_from_so"
+  },
+  {
+   "fieldname": "section_result",
+   "fieldtype": "Section Break",
+   "label": "Result"
+  },
+  {
+   "columns": 1,
+   "default": "Pending",
+   "fieldname": "testing",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Testing",
+   "options": "Pending\nPass\nFail\nN/A"
+  },
+  {
+   "columns": 1,
+   "default": "Pending",
+   "fieldname": "commissioning",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Commissioning",
+   "options": "Pending\nPass\nFail\nN/A"
+  },
+  {
+   "columns": 1,
+   "fieldname": "tc_qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "T&C Qty",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_result",
+   "fieldtype": "Column Break"
+  },
+  {
+   "columns": 2,
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Remarks"
+  },
+  {
+   "depends_on": "eval:doc.testing=='N/A' || doc.commissioning=='N/A'",
+   "fieldname": "na_reason",
+   "fieldtype": "Small Text",
+   "label": "N/A Reason"
+  },
+  {
+   "fieldname": "so_detail",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Sales Order Item",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "requires_installation",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Requires Installation",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "area_from_so",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Area From Sales Order",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "pos_from_so",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "POS From Sales Order",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-30 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Culinova",
+ "name": "Final Project Handover Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

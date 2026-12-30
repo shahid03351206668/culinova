@@ -285,10 +285,39 @@ Object.assign(culinova.payment_terms, {
 	},
 });
 
+// Final Project Handover: open the order's handover, or create it once installation is complete
+// (the server checks that, and lists what is still missing).
+frappe.provide("culinova.final_handover");
+
+culinova.final_handover.add_button = (frm) => {
+	const doctype = "Final Project Handover";
+	const sales_order = frm.doc.name;
+	if (frm.doc.docstatus !== 1 || !frappe.model.can_read(doctype)) return;
+
+	frappe.db.get_value(doctype, { sales_order, docstatus: ["<", 2] }, "name").then(({ message }) => {
+		if (frm.doc.name !== sales_order) return; // another order was opened meanwhile
+
+		if (message && message.name) {
+			frm.add_custom_button(__(doctype), () => frappe.set_route("Form", doctype, message.name), __("View"));
+		} else if (frappe.model.can_create(doctype) && !["On Hold", "Closed", "Cancelled"].includes(frm.doc.status)) {
+			frm.add_custom_button(
+				__(doctype),
+				() =>
+					frappe.model.open_mapped_doc({
+						method: "culinova.culinova.doctype.final_project_handover.final_project_handover.make_final_project_handover",
+						frm,
+					}),
+				__("Create")
+			);
+		}
+	});
+};
+
 frappe.ui.form.on("Sales Order", {
 	refresh(frm) {
 		if (culinova.payment_terms.can_update(frm)) {
 			frm.add_custom_button(__("Update Payment Terms"), () => culinova.payment_terms.open(frm));
 		}
+		culinova.final_handover.add_button(frm);
 	},
 });

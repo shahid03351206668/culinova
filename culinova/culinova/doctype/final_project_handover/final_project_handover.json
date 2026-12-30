@@ -1,0 +1,339 @@
+{
+ "actions": [],
+ "autoname": "TNC-.YYYY.-.#####",
+ "creation": "2026-12-30 12:00:00.000000",
+ "default_print_format": "Final Project Handover",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sales_order",
+  "customer",
+  "customer_name",
+  "column_break_header",
+  "visit_date",
+  "project",
+  "company",
+  "letter_head",
+  "amended_from",
+  "section_items",
+  "items",
+  "total_so_qty",
+  "total_passed_qty",
+  "column_break_totals",
+  "total_handed_over_qty",
+  "open_issues",
+  "section_issues",
+  "issues",
+  "section_handover",
+  "manuals_status",
+  "manuals_na_reason",
+  "column_break_manuals",
+  "training_status",
+  "training_na_reason",
+  "column_break_training",
+  "warranty_status",
+  "warranty_na_reason",
+  "section_signatures",
+  "culinova_representative",
+  "culinova_representative_name",
+  "culinova_signature",
+  "culinova_sign_date",
+  "column_break_signatures",
+  "customer_representative_name",
+  "customer_signature",
+  "customer_sign_date"
+ ],
+ "fields": [
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "reqd": 1,
+   "search_index": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Customer",
+   "options": "Customer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Customer Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_header",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Today",
+   "fieldname": "visit_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Visit Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Project",
+   "options": "Project",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "letter_head",
+   "fieldtype": "Link",
+   "label": "Letter Head",
+   "options": "Letter Head",
+   "print_hide": 1
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "Final Project Handover",
+   "print_hide": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "section_items",
+   "fieldtype": "Section Break",
+   "label": "Testing & Commissioning"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "Final Project Handover Item"
+  },
+  {
+   "fieldname": "total_so_qty",
+   "fieldtype": "Float",
+   "label": "SO Qty",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_passed_qty",
+   "fieldtype": "Float",
+   "label": "Passed T&C",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_totals",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_handed_over_qty",
+   "fieldtype": "Float",
+   "label": "Handed Over",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "open_issues",
+   "fieldtype": "Int",
+   "label": "Open Issues",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_issues",
+   "fieldtype": "Section Break",
+   "label": "Open Issues"
+  },
+  {
+   "fieldname": "issues",
+   "fieldtype": "Table",
+   "label": "Issues",
+   "options": "Final Project Handover Issue"
+  },
+  {
+   "fieldname": "section_handover",
+   "fieldtype": "Section Break",
+   "label": "Final Handover"
+  },
+  {
+   "default": "Pending",
+   "fieldname": "manuals_status",
+   "fieldtype": "Select",
+   "label": "Manuals Delivered",
+   "options": "Pending\nConfirmed\nN/A"
+  },
+  {
+   "depends_on": "eval:doc.manuals_status=='N/A'",
+   "fieldname": "manuals_na_reason",
+   "fieldtype": "Small Text",
+   "label": "Manuals N/A Reason"
+  },
+  {
+   "fieldname": "column_break_manuals",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Pending",
+   "fieldname": "training_status",
+   "fieldtype": "Select",
+   "label": "Training Completed",
+   "options": "Pending\nConfirmed\nN/A"
+  },
+  {
+   "depends_on": "eval:doc.training_status=='N/A'",
+   "fieldname": "training_na_reason",
+   "fieldtype": "Small Text",
+   "label": "Training N/A Reason"
+  },
+  {
+   "fieldname": "column_break_training",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Pending",
+   "fieldname": "warranty_status",
+   "fieldtype": "Select",
+   "label": "Warranty Documents",
+   "options": "Pending\nConfirmed\nN/A"
+  },
+  {
+   "depends_on": "eval:doc.warranty_status=='N/A'",
+   "fieldname": "warranty_na_reason",
+   "fieldtype": "Small Text",
+   "label": "Warranty N/A Reason"
+  },
+  {
+   "fieldname": "section_signatures",
+   "fieldtype": "Section Break",
+   "label": "Signatures"
+  },
+  {
+   "default": "__user",
+   "fieldname": "culinova_representative",
+   "fieldtype": "Link",
+   "label": "CULINOVA Representative",
+   "options": "User"
+  },
+  {
+   "fetch_from": "culinova_representative.full_name",
+   "fetch_if_empty": 1,
+   "fieldname": "culinova_representative_name",
+   "fieldtype": "Data",
+   "label": "CULINOVA Representative Name"
+  },
+  {
+   "fieldname": "culinova_signature",
+   "fieldtype": "Signature",
+   "label": "CULINOVA Signature",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "culinova_sign_date",
+   "fieldtype": "Date",
+   "label": "CULINOVA Signing Date",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_signatures",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "customer_representative_name",
+   "fieldtype": "Data",
+   "label": "Customer Representative Name"
+  },
+  {
+   "fieldname": "customer_signature",
+   "fieldtype": "Signature",
+   "label": "Customer Signature",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "customer_sign_date",
+   "fieldtype": "Date",
+   "label": "Customer Signing Date",
+   "no_copy": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "is_submittable": 1,
+ "links": [],
+ "modified": "2026-12-30 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Culinova",
+ "name": "Final Project Handover",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "amend": 1,
+   "cancel": 1,
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "amend": 1,
+   "cancel": 1,
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Projects Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Projects User",
+   "write": 1
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales Manager"
+  }
+ ],
+ "search_fields": "sales_order,customer_name,project",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "customer_name",
+ "track_changes": 1
+}
