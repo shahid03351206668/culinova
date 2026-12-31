@@ -13,6 +13,7 @@ from frappe import _
 from frappe.utils import flt, fmt_money, formatdate, get_datetime, getdate, now
 
 from culinova.config import payment_terms as settings
+from culinova.culinova.page.project_financial_control.project_financial_control import received_by_order
 
 # Sales Order fields that this feature must leave exactly as they are
 GUARDED = ("grand_total", "rounded_total", "base_grand_total", "net_total", "total_taxes_and_charges", "advance_paid")
@@ -43,23 +44,11 @@ def _load_order(sales_order, for_update=False):
 
 
 def _received(sales_order):
-	"""Everything received for the order: payments against the order itself and against its invoices.
+	"""Everything received or settled for the order.
 
 	Same rule as the Project Financial Control page, so both always agree.
 	"""
-	return flt(
-		frappe.db.sql(
-			"""
-			select coalesce(sum(ref.allocated_amount), 0)
-			from `tabPayment Entry Reference` ref
-			join `tabPayment Entry` pe on pe.name = ref.parent and pe.docstatus = 1 and pe.payment_type = 'Receive'
-			where (ref.reference_doctype = 'Sales Order' and ref.reference_name = %(so)s)
-				or (ref.reference_doctype = 'Sales Invoice' and ref.reference_name in (
-					select distinct parent from `tabSales Invoice Item` where docstatus = 1 and sales_order = %(so)s
-				))""",
-			{"so": sales_order},
-		)[0][0]
-	)
+	return flt(received_by_order((sales_order,)).get(sales_order))
 
 
 def _basis(doc, precision):

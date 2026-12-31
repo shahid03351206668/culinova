@@ -58,7 +58,7 @@ culinova.ProjectFinancialControl = class {
 			__("Forecast and profitability"),
 			[
 				["future_payments", __("Expected future payments"), __("payments")],
-				["cost_to_complete", __("Cost to complete"), __("lines")],
+				["cost_to_complete", __("Open PO commitments"), __("lines")],
 				["expected_profit", __("Expected final profit and margin"), __("projects")],
 			],
 		],
@@ -102,12 +102,12 @@ culinova.ProjectFinancialControl = class {
 					return { filters: { company, ...(customer && { customer }) } };
 				},
 			}),
-			// added as-is to the selected project's cost to complete (and so to its final cost and profit)
+			// added as-is to the selected project's open PO commitments (and so to its final cost and profit)
 			estimate: field({
 				fieldname: "estimate",
 				label: __("Estimated additional cost"),
 				fieldtype: "Currency",
-				description: __("Added to the selected project's cost to complete"),
+				description: __("Added to the selected project's open PO commitments"),
 				read_only: 1,
 			}),
 		};
@@ -191,18 +191,23 @@ culinova.ProjectFinancialControl = class {
 
 	paint(currency, cards) {
 		this.currency = currency;
-		Object.entries(cards).forEach(([key, { value, count, margin }]) => {
-			const [, , unit, tone] = this.meta[key];
-			const flag = value < 0 || (tone === "danger" && value > 0);
-			const $card = this.$body.find(`[data-key="${key}"]`).toggleClass("pfc-flag", flag);
-			// the profit card also carries its margin; null means there is no contract value to divide by
-			const note = margin === undefined ? "" : ` · ${this.fmt(margin, "Percent") || "—"} ${__("margin")}`;
+		Object.entries(cards).forEach(([key, card]) => this.paint_card(key, card));
+		this.paint_badges();
+	}
 
-			$card.find(".pfc-value").text(this.compact(value)).attr("title", this.fmt(value));
-			$card.find(".pfc-meta").text(`${flag ? "⚠ " : ""}${count} ${unit}${note}`);
-		});
+	paint_card(key, { value, count, margin }) {
+		const [, , unit, tone] = this.meta[key];
+		const flag = value < 0 || (tone === "danger" && value > 0);
+		const $card = this.$body.find(`[data-key="${key}"]`).toggleClass("pfc-flag", flag);
+		// the profit card also carries its margin; null means there is no contract value to divide by
+		const note = margin === undefined ? "" : ` · ${this.fmt(margin, "Percent") || "—"} ${__("margin")}`;
 
-		// keep warnings visible when a section is collapsed
+		$card.find(".pfc-value").text(this.compact(value)).attr("title", this.fmt(value));
+		$card.find(".pfc-meta").text(`${flag ? "⚠ " : ""}${count} ${unit}${note}`);
+	}
+
+	// keep warnings visible when a section is collapsed
+	paint_badges() {
 		this.$body.find(".pfc-section").each((_, section) => {
 			const flagged = $(section).find(".pfc-flag").length;
 			$(section).find(".pfc-badge").text(flagged ? `⚠ ${flagged}` : "");
@@ -228,6 +233,9 @@ culinova.ProjectFinancialControl = class {
 		this.fetch("detail", { card: key })
 			.then((data) => {
 				this.currency = data.currency;
+				// the records may be newer than the tile: keep the two saying the same thing
+				this.paint_card(key, data);
+				this.paint_badges();
 				// the amount is isolated so a right-to-left currency symbol (ر.س) can't reorder the count after it
 				this.$panel
 					.find(".pfc-panel-sub")

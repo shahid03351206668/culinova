@@ -12,6 +12,10 @@ ROLES = ("Accounts Manager", "Projects Manager", "System Manager")  # keep in sy
 BUCKETS = ((30, "1-30"), (60, "31-60"), (90, "61-90"), (float("inf"), "90+"))
 FLOW = ("actual_in", "actual_out", "forecast_in", "forecast_out")
 
+# a journal entry belongs to a project when all of its tagged lines name the same one
+JOURNAL_PROJECTS = """(select parent as name, min(project) as project from `tabJournal Entry Account`
+	where docstatus = 1 and ifnull(project, '') != '' group by parent having count(distinct project) = 1)"""
+
 # fieldname: (label, fieldtype[, options]) - the detail tables pick their columns from here
 FIELDS = {
 	"doctype": ("Type", "Data"),
@@ -64,6 +68,45 @@ FIELDS = {
 def bucket(days_overdue):
 	"""The aging bucket of an amount that is this many days past due ("" when it is not past due)."""
 	return next(b for limit, b in BUCKETS if days_overdue <= limit) if days_overdue > 0 else ""
+
+
+def received_by_order(orders):
+	"""What has been received or settled for each of the sales `orders`: payment entries and journal entries
+	against the order itself or against its invoices.
+
+	A journal entry that applies a credit note moves no money, so it is left out.
+	"""
+	if not orders:
+		return {}
+	rows = frappe.db.sql(
+		"""
+		select x.so as name, sum(r.amount) as amount
+		from (
+			select ref.reference_doctype as dt, ref.reference_name as doc, ref.allocated_amount as amount
+			from `tabPayment Entry Reference` ref
+			join `tabPayment Entry` pe on pe.name = ref.parent and pe.docstatus = 1 and pe.payment_type = 'Receive'
+			union all
+			select jea.reference_type, jea.reference_name, jea.credit - jea.debit
+			from `tabJournal Entry Account` jea
+			join `tabJournal Entry` je on je.name = jea.parent and je.docstatus = 1
+			where jea.party_type = 'Customer' and jea.reference_type in ('Sales Order', 'Sales Invoice')
+				and not exists (
+					select 1 from `tabJournal Entry Account` other
+					join `tabSales Invoice` cn on cn.name = other.reference_name and cn.is_return = 1
+					where other.parent = jea.parent and other.reference_type = 'Sales Invoice'
+				)
+		) r
+		join (
+			select name as so, name as doc, 'Sales Order' as dt from `tabSales Order` where name in %(orders)s
+			union
+			select distinct sales_order, parent, 'Sales Invoice' from `tabSales Invoice Item`
+			where docstatus = 1 and sales_order in %(orders)s
+		) x on x.dt = r.dt and x.doc = r.doc
+		group by x.so""",
+		{"orders": tuple(orders)},
+		as_dict=True,
+	)
+	return {r.name: flt(r.amount) for r in rows}
 
 
 def cols(*fields, **labels):
@@ -143,6 +186,8 @@ class Ctx:
 			scope["customer"] = filters["customer"]
 		if filters.get("project"):
 			scope["name"] = filters["project"]
+		# purchases that name no project belong to no customer or project, only to the company as a whole
+		self.company_wide = not (filters.get("customer") or filters.get("project"))
 		projects = frappe.get_all("Project", filters=scope, fields=["name", "project_name"])
 		self.project_names = {p.name: p.project_name for p in projects}
 		self.projects = tuple(self.project_names)
@@ -181,7 +226,7 @@ class Ctx:
 		party = "customer" if dt == "Sales Invoice" else "supplier"
 		rows = self.q(
 			f"""
-			select %(dt)s as doctype, name, project, {party}_name as party, posting_date as date,
+			select %(dt)s as doctype, name, project, {party}_name as party, posting_date as date, return_against,
 				coalesce(due_date, posting_date) as due_date,
 				base_net_total as net, base_grand_total as gross,
 				if(party_account_currency = currency, outstanding_amount * conversion_rate, outstanding_amount) as amount
@@ -206,34 +251,57 @@ class Ctx:
 
 	@cached_property
 	def receivables(self):
-		return [r for r in self.sales_invoices if r.amount > 0]
+		"""Invoices with money still to collect, after any open return against them is taken off."""
+		returns = defaultdict(float)
+		for r in self.sales_invoices:
+			if r.amount < 0 and r.return_against:
+				returns[r.return_against] += r.amount
+		out = []
+		for r in self.sales_invoices:
+			amount = r.amount + returns.get(r.name, 0)
+			if r.amount > 0 and amount > 0.005:
+				out.append(frappe._dict(r, amount=amount))
+		return out
 
 	@cached_property
 	def payables(self):
 		return [r for r in self.purchase_invoices if r.amount > 0]
 
 	def _payments(self, ptype):
-		"""Entries tagged with the project, plus entries allocated to the project's own invoices/orders."""
+		"""Entries tagged with the project, plus entries allocated to the project's own invoices, orders or journal
+		entries. Money refunded to a customer is taken off what was received.
+		"""
 		customer = ptype == "Receive"
-		party_type, amount = ("Customer", "base_received_amount") if customer else ("Supplier", "base_paid_amount")
-		where = "pe.docstatus = 1 and pe.payment_type = %(ptype)s and pe.party_type = %(party_type)s"
+		party_type, moved = ("Customer", "pe.base_received_amount") if customer else ("Supplier", "pe.base_paid_amount")
+		docs = ("Sales Invoice", "Sales Order") if customer else ("Purchase Invoice", "Purchase Order")
+		sources = [(dt, f"`tab{dt}`") for dt in docs] + [("Journal Entry", JOURNAL_PROJECTS)]
 
-		def select(project, amount):
-			return (
-				f"select 'Payment Entry' as doctype, pe.name, {project} as project, pe.party_name as party, "
-				f"pe.posting_date as date, pe.mode_of_payment, {amount} as amount from `tabPayment Entry` pe"
-			)
+		def entries(payment_type, whole, share):
+			"""`whole` is counted for an entry with a project, else `share` of each reference to a project document."""
+			where = f"pe.docstatus = 1 and pe.payment_type = '{payment_type}' and pe.party_type = %(party_type)s"
 
-		parts = [f"{select('pe.project', 'pe.' + amount)} where {where} and pe.project in %(projects)s"]
-		for dt in ("Sales Invoice", "Sales Order") if customer else ("Purchase Invoice", "Purchase Order"):
-			parts.append(
-				f"{select('d.project', 'ref.allocated_amount')} "
+			def select(project, amount):
+				return (
+					f"select 'Payment Entry' as doctype, pe.name, {project} as project, pe.party_name as party, "
+					f"pe.posting_date as date, pe.mode_of_payment, {amount} as amount from `tabPayment Entry` pe"
+				)
+
+			return [f"{select('pe.project', whole)} where {where} and pe.project in %(projects)s"] + [
+				f"{select('d.project', share)} "
 				f"join `tabPayment Entry Reference` ref on ref.parent = pe.name "
-				f"join `tab{dt}` d on d.name = ref.reference_name "
+				f"join (select parent, sum(allocated_amount) as total from `tabPayment Entry Reference` group by parent) t "
+				f"on t.parent = pe.name "
+				f"join {table} d on d.name = ref.reference_name "
 				f"where ref.reference_doctype = '{dt}' and {where} "
 				f"and ifnull(pe.project, '') = '' and d.project in %(projects)s"
-			)
-		return self.q(" union all ".join(parts) + " order by date desc", ptype=ptype, party_type=party_type)
+				for dt, table in sources
+			]
+
+		# never count more than the entry itself moved (deductions can push the allocations above it)
+		parts = entries(ptype, moved, f"ref.allocated_amount * case when t.total > {moved} then {moved} / t.total else 1 end")
+		if customer:
+			parts += entries("Pay", "-pe.base_paid_amount", "-abs(ref.allocated_amount)")
+		return self.q(" union all ".join(parts) + " order by date desc", party_type=party_type)
 
 	@cached_property
 	def pay_in(self):
@@ -243,11 +311,13 @@ class Ctx:
 	def pay_out(self):
 		return self._payments("Pay")
 
-	def _schedule(self, dt):
+	def _schedule(self, dt, general=False):
 		"""Not-yet-invoiced value of open orders, spread over their payment-schedule rows.
 
 		What is already billed, plus advances paid and not yet allocated, is consumed from the earliest rows.
+		`general` takes the company's orders that name no project instead of the projects' orders.
 		"""
+		scope = "ifnull(o.project, '') = '' and o.company = %(company)s" if general else "o.project in %(projects)s"
 		party, fallback = ("customer", "delivery_date") if dt == "Sales Order" else ("supplier", "schedule_date")
 		rows = self.q(
 			f"""
@@ -256,7 +326,7 @@ class Ctx:
 				coalesce(ps.payment_amount, o.grand_total) as payment_amount
 			from `tab{dt}` o
 			left join `tabPayment Schedule` ps on ps.parent = o.name and ps.parenttype = %(dt)s
-			where o.docstatus = 1 and o.status != 'Closed' and o.per_billed < 100 and o.project in %(projects)s
+			where o.docstatus = 1 and o.status != 'Closed' and o.per_billed < 100 and {scope}
 			order by o.name, due_date""",
 			dt=dt,
 		)
@@ -282,11 +352,16 @@ class Ctx:
 		return self._schedule("Purchase Order")
 
 	@cached_property
+	def general_po_schedule(self):
+		"""Cash still to be paid on general (stock, overhead) orders: a commitment, but no project's cost yet."""
+		return self._schedule("Purchase Order", general=True) if self.company_wide else []
+
+	@cached_property
 	def so_terms(self):
 		"""Every payment-schedule row of the open sales orders, with its progress and payment status.
 
-		Payments are checked against the sales order: everything received for it (payments against the order
-		itself and against all its invoices) is spread over its rows in due-date order. `payment` is the paid
+		Payments are checked against the sales order: everything received or settled for it (payment and journal
+		entries against the order itself and against all its invoices) is spread over its rows in due-date order. `payment` is the paid
 		share of a row. `completion` is the progress of the row's milestone, from its Payment Term Type:
 		Delivery = the order's delivered share, Installation = installed qty of the ordered qty (other types
 		have none). The status is Paid (all paid). A row with a milestone is judged by its completion: none done =
@@ -310,24 +385,7 @@ class Ctx:
 		if not rows:
 			return []
 
-		orders = tuple({r.name for r in rows})
-		received = {
-			r.name: flt(r.amount)
-			for r in self.q(
-				"""
-				select x.so as name, sum(ref.allocated_amount) as amount
-				from `tabPayment Entry Reference` ref
-				join `tabPayment Entry` pe on pe.name = ref.parent and pe.docstatus = 1 and pe.payment_type = 'Receive'
-				join (
-					select name as so, name as doc, 'Sales Order' as dt from `tabSales Order` where name in %(orders)s
-					union
-					select distinct sales_order, parent, 'Sales Invoice' from `tabSales Invoice Item`
-					where docstatus = 1 and sales_order in %(orders)s
-				) x on x.dt = ref.reference_doctype and x.doc = ref.reference_name
-				group by x.so""",
-				orders=orders,
-			)
-		}
+		received = received_by_order({r.name for r in rows})
 		# installation progress is only shown in the detail view
 		installation = tuple({r.name for r in rows if r.payment_term_type == "Installation"}) if self.detail else ()
 		installed = {
@@ -439,15 +497,77 @@ class Ctx:
 		]
 
 	@cached_property
+	def stock_costs(self):
+		"""Cost of stock a project consumed (delivered, sold from stock or issued) beyond what its own purchase
+		invoices already carry for the same item: that quantity is already a cost and is not counted again.
+		"""
+		moves = []
+		for voucher, item_table, party, condition in (
+			("Delivery Note", "Delivery Note Item", "d.customer_name", ""),
+			("Sales Invoice", "Sales Invoice Item", "d.customer_name", ""),
+			("Stock Entry", "Stock Entry Detail", "''", "and d.purpose = 'Material Issue'"),
+		):
+			moves.append(f"""
+				select sle.voucher_type as doctype, sle.voucher_no as name, sle.posting_date as date, sle.creation,
+					coalesce(nullif(i.project, ''), d.project) as project, {party} as party, sle.item_code,
+					it.item_group as category, -sle.actual_qty as qty, -sle.stock_value_difference as amount
+				from `tabStock Ledger Entry` sle
+				join `tab{voucher}` d on d.name = sle.voucher_no
+				join `tabItem` it on it.name = sle.item_code
+				left join `tab{item_table}` i on i.name = sle.voucher_detail_no
+				where sle.voucher_type = '{voucher}' and sle.is_cancelled = 0 {condition}""")
+		consumed = self.q(
+			f"select * from ({' union all '.join(moves)}) m where project in %(projects)s order by date, creation"
+		)
+		if not consumed:
+			return []
+
+		# bought on the project's purchase invoices and not yet matched to a consumption
+		bought = {
+			(r.project, r.item_code): flt(r.qty)
+			for r in self.q("""
+				select coalesce(nullif(pii.project, ''), pi.project) as project, pii.item_code, sum(pii.stock_qty) as qty
+				from `tabPurchase Invoice` pi
+				join `tabPurchase Invoice Item` pii on pii.parent = pi.name
+				where pi.docstatus = 1 and coalesce(nullif(pii.project, ''), pi.project) in %(projects)s
+				group by coalesce(nullif(pii.project, ''), pi.project), pii.item_code""")
+		}
+		extra, out = defaultdict(float), {}
+		for r in consumed:
+			key, qty = (r.project, r.item_code), flt(r.qty)
+			if qty > 0:
+				covered = min(qty, max(bought.get(key, 0), 0))
+				bought[key] = bought.get(key, 0) - covered
+				counted = qty - covered
+			else:  # a return first takes back what was counted here
+				counted = -min(-qty, extra[key])
+				bought[key] = bought.get(key, 0) - qty + counted
+			if not counted:
+				continue
+			extra[key] += counted
+			row = out.setdefault(
+				(r.doctype, r.name, r.project, r.category),
+				frappe._dict(
+					doctype=r.doctype, name=r.name, project=r.project, date=r.date, party=r.party,
+					category=r.category, amount=0,
+				),
+			)
+			row.amount += flt(r.amount) * counted / qty
+		return list(out.values())
+
+	@cached_property
 	def costs(self):
-		"""Purchase invoices by item group, plus journal / expense-claim postings to expense accounts."""
-		return self.q("""
-			select 'Purchase Invoice' as doctype, pi.name, pi.project, pi.posting_date as date,
-				pi.supplier_name as party, pii.item_group as category, sum(pii.base_net_amount) as amount
+		"""Purchase invoices by item group, stock consumed that they do not cover, plus journal / expense-claim
+		postings to expense accounts. A purchase line's own project wins over the invoice's.
+		"""
+		rows = self.q("""
+			select 'Purchase Invoice' as doctype, pi.name, coalesce(nullif(pii.project, ''), pi.project) as project,
+				pi.posting_date as date, pi.supplier_name as party, pii.item_group as category,
+				sum(pii.base_net_amount) as amount
 			from `tabPurchase Invoice` pi
 			join `tabPurchase Invoice Item` pii on pii.parent = pi.name
-			where pi.docstatus = 1 and pi.project in %(projects)s
-			group by pi.name, pii.item_group
+			where pi.docstatus = 1 and coalesce(nullif(pii.project, ''), pi.project) in %(projects)s
+			group by pi.name, coalesce(nullif(pii.project, ''), pi.project), pii.item_group
 			union all
 			select gle.voucher_type, gle.voucher_no, gle.project, min(gle.posting_date), '', gle.account,
 				sum(gle.debit - gle.credit)
@@ -456,8 +576,8 @@ class Ctx:
 			where gle.is_cancelled = 0 and gle.voucher_type in ('Journal Entry', 'Expense Claim')
 				and gle.project in %(projects)s
 			group by gle.voucher_type, gle.voucher_no, gle.project, gle.account
-			having sum(gle.debit - gle.credit) != 0
-			order by date desc""")
+			having sum(gle.debit - gle.credit) != 0""")
+		return sorted(rows + self.stock_costs, key=lambda r: str(r.date), reverse=True)
 
 	@cached_property
 	def accounts(self):
@@ -578,9 +698,9 @@ class Ctx:
 	def card_receivable_outstanding(self):
 		return self._open(self.receivables, "Customer")
 
-	def card_receivable_due(self):  # due date today or later
+	def card_receivable_due(self):  # due date today or earlier
 		return self._by_order(
-			lambda days: days <= 0,
+			lambda days: days >= 0,
 			("doctype", "name", "date", "due_date", "party", "project", "amount"),
 			("term", "due_date", "amount", "outstanding", "completion", "payment", "status"),
 			lambda r: str(r.due_date),
@@ -652,7 +772,7 @@ class Ctx:
 		top = sorted(by_category.items(), key=lambda kv: -abs(kv[1]))[:8]
 		return self._card(
 			self.costs,
-			cols("doctype", "name", "date", "party", "category", "project", "amount", party="Supplier", amount="Cost (Net)"),
+			cols("doctype", "name", "date", "party", "category", "project", "amount", amount="Cost (Net)"),
 			summary=top,
 		)
 
@@ -663,7 +783,7 @@ class Ctx:
 		return self._open(self.payables, "Supplier")
 
 	def card_payable_due(self):
-		return self._open([r for r in self.payables if r.overdue <= 0], "Supplier")  # due date today or later
+		return self._open([r for r in self.payables if r.overdue >= 0], "Supplier")  # due date today or earlier
 
 	def card_payable_overdue(self):
 		return self._overdue(self.payables, "Supplier")
@@ -674,9 +794,14 @@ class Ctx:
 	# -- forecast and profit -------------------------------------------------
 
 	def card_future_payments(self):
-		rows = sorted(self.po_schedule, key=lambda r: str(r.due_date))
+		rows = sorted(self.po_schedule + self.general_po_schedule, key=lambda r: str(r.due_date))
 		return self._card(
-			rows, cols("name", "due_date", "party", "project", "amount", party="Supplier", amount="Expected Payment")
+			rows,
+			cols("name", "due_date", "party", "project", "amount", party="Supplier", amount="Expected Payment"),
+			summary=[
+				("Project Orders", sum(r.amount for r in self.po_schedule)),
+				("General Orders (no project)", sum(r.amount for r in self.general_po_schedule)),
+			],
 		)
 
 	def card_cost_to_complete(self):
